@@ -1,0 +1,40 @@
+﻿# Secrets and environment files
+.env
+.env.*
+!.env.example
+*.local.properties
+application-local.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+credentials.json
+secrets.json
+# Java / Maven
+**/target/
+*.log
+# Flutter / Dart
+**/.dart_tool/
+**/build/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/local.properties
+# Python
+**/.venv/
+**/venv/
+**/__pycache__/
+**/.pytest_cache/
+**/*.py[cod]
+# Unity
+**/[Ll]ibrary/
+**/[Tt]emp/
+**/[Oo]bj/
+**/[Ll]ogs/
+**/[Uu]ser[Ss]ettings/
+# Node
+**/node_modules/
+# IDE and OS
+**/.idea/
+**/.DS_Store
+Thumbs.db
