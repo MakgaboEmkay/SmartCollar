@@ -5,11 +5,13 @@ import '../data/auth_models.dart';
 class AuthenticatedHomeScreen extends StatelessWidget {
   const AuthenticatedHomeScreen({
     required this.user,
+    required this.onManageFarms,
     required this.onLogout,
     super.key,
   });
 
   final UserProfileResponse user;
+  final VoidCallback onManageFarms;
   final VoidCallback onLogout;
 
   @override
@@ -74,6 +76,13 @@ class AuthenticatedHomeScreen extends StatelessWidget {
                         ),
                       ],
                       const SizedBox(height: 28),
+                      FilledButton.icon(
+                        key: const Key('dashboard.manageFarms'),
+                        onPressed: onManageFarms,
+                        icon: const Icon(Icons.agriculture_outlined),
+                        label: const Text('Manage farms'),
+                      ),
+                      const SizedBox(height: 24),
                       Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(16),

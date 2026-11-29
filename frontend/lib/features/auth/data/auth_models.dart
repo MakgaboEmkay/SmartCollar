@@ -99,6 +99,7 @@ class LoginResponse {
         tokenType is! String ||
         tokenType.toLowerCase() != 'bearer' ||
         expiresIn is! num ||
+        expiresIn <= 0 ||
         user is! Map<String, dynamic>) {
       throw const FormatException('Invalid login response');
     }

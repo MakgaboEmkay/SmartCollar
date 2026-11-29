@@ -35,3 +35,16 @@ No persistent token storage is currently implemented. Web in-memory sessions
 end when the app is reloaded; Android app restarts also require signing in
 again. Choose a platform-appropriate secure persistence design before adding
 “remember me” functionality.
+
+## Farm management
+
+After signing in, use **Manage farms** to view farms associated with the
+authenticated account, register a farm, or open its details. Farm results are
+loaded from the backend in pages; use **Load more farms** to request additional
+results.
+
+The frontend uses `GET /api/farms?page=0&size=20`,
+`GET /api/farms/{farmId}`, and `POST /api/farms`. Requests use the existing
+in-memory access token as a bearer token. No farm data or access token is
+persisted by this milestone. Farm deletion, membership management, and animal
+management are not implemented.
