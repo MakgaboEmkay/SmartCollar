@@ -1,0 +1,58 @@
+# Unity source files
+*.cginc                 text
+*.compute               text linguist-language=hlsl
+*.cs                    text diff=csharp
+*.hlsl                  text linguist-language=hlsl
+*.raytrace              text linguist-language=hlsl
+*.shader                text
+
+# Unity JSON files
+*.asmdef                eol=lf linguist-language=json
+*.asmref                eol=lf linguist-language=json
+*.index                 eol=lf linguist-language=json
+*.inputactions          eol=lf linguist-language=json
+*.shadergraph           eol=lf linguist-language=json
+*.shadersubgraph        eol=lf linguist-language=json
+
+# Unity UI Toolkit files
+*.tss                   text diff=css linguist-language=css
+*.uss                   text diff=css linguist-language=css
+*.uxml                  text linguist-language=xml linguist-detectable
+
+# Unity YAML files
+*.anim                  merge=unityyamlmerge eol=lf linguist-language=yaml
+*.asset                 merge=unityyamlmerge eol=lf linguist-language=yaml
+*.brush                 merge=unityyamlmerge eol=lf linguist-language=yaml
+*.controller            merge=unityyamlmerge eol=lf linguist-language=yaml
+*.flare                 merge=unityyamlmerge eol=lf linguist-language=yaml
+*.fontsettings          merge=unityyamlmerge eol=lf linguist-language=yaml
+*.giparams              merge=unityyamlmerge eol=lf linguist-language=yaml
+*.guiskin               merge=unityyamlmerge eol=lf linguist-language=yaml
+*.lighting              merge=unityyamlmerge eol=lf linguist-language=yaml
+*.mask                  merge=unityyamlmerge eol=lf linguist-language=yaml
+*.mat                   merge=unityyamlmerge eol=lf linguist-language=yaml
+*.meta                  merge=unityyamlmerge eol=lf linguist-language=yaml
+*.mixer                 merge=unityyamlmerge eol=lf linguist-language=yaml
+*.overrideController    merge=unityyamlmerge eol=lf linguist-language=yaml
+*.playable              merge=unityyamlmerge eol=lf linguist-language=yaml
+*.prefab                merge=unityyamlmerge eol=lf linguist-language=yaml
+*.preset                merge=unityyamlmerge eol=lf linguist-language=yaml
+*.renderTexture         merge=unityyamlmerge eol=lf linguist-language=yaml
+*.scenetemplate         merge=unityyamlmerge eol=lf linguist-language=yaml
+*.shadervariants        merge=unityyamlmerge eol=lf linguist-language=yaml
+*.signal                merge=unityyamlmerge eol=lf linguist-language=yaml
+*.spriteatlas           merge=unityyamlmerge eol=lf linguist-language=yaml
+*.spriteatlasv2         merge=unityyamlmerge eol=lf linguist-language=yaml
+*.terrainlayer          merge=unityyamlmerge eol=lf linguist-language=yaml
+*.unity                 merge=unityyamlmerge eol=lf linguist-language=yaml
+
+# 2D and 3D physics assets
+*.physicMaterial        merge=unityyamlmerge eol=lf linguist-language=yaml
+*.physicsMaterial2D     merge=unityyamlmerge eol=lf linguist-language=yaml
+
+# Exclude Unity package metadata and third-party plugin sources from GitHub language/diff stats
+Assets/Plugins/**           linguist-generated
+Packages/packages-lock.json linguist-generated
+
+# Exception for Unity-generated lighting data
+LightingData.asset     binary
