@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
 class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({this.onLogin, this.onRegister, super.key});
+
+  final VoidCallback? onLogin;
+  final VoidCallback? onRegister;
 
   @override
   Widget build(BuildContext context) {
@@ -77,6 +80,21 @@ class HomeScreen extends StatelessWidget {
                             style: theme.textTheme.labelLarge?.copyWith(
                               color: const Color(0xFF53635B),
                             ),
+                          ),
+                          const SizedBox(height: 28),
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 12,
+                            children: [
+                              FilledButton(
+                                onPressed: onLogin,
+                                child: const Text('Sign in'),
+                              ),
+                              OutlinedButton(
+                                onPressed: onRegister,
+                                child: const Text('Create an account'),
+                              ),
+                            ],
                           ),
                         ],
                       ),
