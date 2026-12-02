@@ -4,6 +4,11 @@ import 'package:http/http.dart' as http;
 import '../features/farms/application/farm_controller.dart';
 import '../features/farms/data/farm_api_client.dart';
 import '../features/farms/presentation/farm_list_screen.dart';
+import '../features/monitoring/application/monitoring_controller.dart';
+import '../features/monitoring/data/monitoring_api_client.dart';
+import '../features/monitoring/presentation/monitoring_dashboard_screen.dart';
+import '../features/herd_guardian/application/herd_guardian_controller.dart';
+import '../features/herd_guardian/data/herd_guardian_api_client.dart';
 import '../core/theme/app_theme.dart';
 import '../features/auth/application/auth_session.dart';
 import '../features/auth/data/auth_api_client.dart';
@@ -13,10 +18,16 @@ import '../features/auth/presentation/authenticated_home_screen.dart';
 import '../features/home/presentation/home_screen.dart';
 
 class SmartCollarApp extends StatefulWidget {
-  const SmartCollarApp({this.authApiClient, this.farmHttpClient, super.key});
+  const SmartCollarApp({
+    this.authApiClient,
+    this.farmHttpClient,
+    this.monitoringHttpClient,
+    super.key,
+  });
 
   final AuthApiClient? authApiClient;
   final http.Client? farmHttpClient;
+  final http.Client? monitoringHttpClient;
 
   @override
   State<SmartCollarApp> createState() => _SmartCollarAppState();
@@ -26,10 +37,17 @@ class _SmartCollarAppState extends State<SmartCollarApp> {
   late final AuthApiClient _authApiClient;
   late final FarmApiClient _farmApiClient;
   late final FarmController _farmController;
+  late final http.Client _monitoringHttpClient;
+  late final bool _ownsMonitoringHttpClient;
+  late final MonitoringApiClient _monitoringApiClient;
+  late final MonitoringController _monitoringController;
+  late final HerdGuardianApiClient _herdGuardianApiClient;
+  late final HerdGuardianController _herdGuardianController;
   late final AuthSession _session;
   late final bool _ownsApiClient;
   late final bool _ownsFarmApiClient;
   late final GlobalKey<NavigatorState> _navigatorKey;
+  late final RouteObserver<ModalRoute<dynamic>> _routeObserver;
   bool _wasAuthenticated = false;
 
   @override
@@ -40,6 +58,7 @@ class _SmartCollarAppState extends State<SmartCollarApp> {
         widget.authApiClient ?? AuthApiClient(client: http.Client());
     _session = AuthSession(_authApiClient);
     _navigatorKey = GlobalKey<NavigatorState>();
+    _routeObserver = RouteObserver<ModalRoute<dynamic>>();
     _ownsFarmApiClient = widget.farmHttpClient == null;
     _farmApiClient = FarmApiClient(
       accessTokenProvider: _session.accessTokenProvider,
@@ -47,6 +66,27 @@ class _SmartCollarAppState extends State<SmartCollarApp> {
       onUnauthorized: _session.logout,
     );
     _farmController = FarmController(_farmApiClient);
+    _ownsMonitoringHttpClient = widget.monitoringHttpClient == null;
+    _monitoringHttpClient = widget.monitoringHttpClient ?? http.Client();
+    _monitoringApiClient = MonitoringApiClient(
+      accessTokenProvider: _session.accessTokenProvider,
+      client: _monitoringHttpClient,
+      onUnauthorized: _session.logout,
+    );
+    _monitoringController = MonitoringController(
+      _farmApiClient,
+      _monitoringApiClient,
+    );
+    _herdGuardianApiClient = HerdGuardianApiClient(
+      accessTokenProvider: _session.accessTokenProvider,
+      client: _monitoringHttpClient,
+      onUnauthorized: _session.logout,
+    );
+    _herdGuardianController = HerdGuardianController(
+      _herdGuardianApiClient,
+      _farmApiClient,
+      () => _session.user?.id ?? 0,
+    );
     _session.addListener(_handleSessionChange);
   }
 
@@ -61,6 +101,8 @@ class _SmartCollarAppState extends State<SmartCollarApp> {
   @override
   void dispose() {
     _session.removeListener(_handleSessionChange);
+    _monitoringController.dispose();
+    _herdGuardianController.dispose();
     _farmController.dispose();
     _session.dispose();
     if (_ownsApiClient) {
@@ -69,6 +111,9 @@ class _SmartCollarAppState extends State<SmartCollarApp> {
     if (_ownsFarmApiClient) {
       _farmApiClient.close();
     }
+    if (_ownsMonitoringHttpClient) {
+      _monitoringHttpClient.close();
+    }
     super.dispose();
   }
 
@@ -76,6 +121,7 @@ class _SmartCollarAppState extends State<SmartCollarApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: _navigatorKey,
+      navigatorObservers: [_routeObserver],
       title: 'SmartCollar',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
@@ -89,6 +135,15 @@ class _SmartCollarAppState extends State<SmartCollarApp> {
               onManageFarms: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => FarmListScreen(controller: _farmController),
+                ),
+              ),
+              onMonitorLivestock: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => MonitoringDashboardScreen(
+                    controller: _monitoringController,
+                    routeObserver: _routeObserver,
+                    herdGuardianController: _herdGuardianController,
+                  ),
                 ),
               ),
             );

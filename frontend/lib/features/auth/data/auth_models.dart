@@ -12,11 +12,11 @@ class RegistrationRequest {
   final String? phoneNumber;
 
   Map<String, Object?> toJson() => {
-        'email': email,
-        'password': password,
-        'fullName': fullName,
-        'phoneNumber': phoneNumber,
-      };
+    'email': email,
+    'password': password,
+    'fullName': fullName,
+    'phoneNumber': phoneNumber,
+  };
 }
 
 class LoginRequest {
@@ -25,10 +25,7 @@ class LoginRequest {
   final String email;
   final String password;
 
-  Map<String, Object?> toJson() => {
-        'email': email,
-        'password': password,
-      };
+  Map<String, Object?> toJson() => {'email': email, 'password': password};
 }
 
 class UserProfileResponse {
@@ -109,6 +106,70 @@ class LoginResponse {
       tokenType: tokenType,
       expiresIn: expiresIn.toInt(),
       user: UserProfileResponse.fromJson(user),
+    );
+  }
+}
+
+class OtpChallengeResponse {
+  const OtpChallengeResponse({
+    required this.challengeId,
+    required this.expiresInSeconds,
+    required this.resendAfterSeconds,
+  });
+
+  final String challengeId;
+  final int expiresInSeconds;
+  final int resendAfterSeconds;
+
+  factory OtpChallengeResponse.fromJson(Map<String, dynamic> json) {
+    final challengeId = json['challengeId'];
+    final expiresInSeconds = json['expiresInSeconds'];
+    final resendAfterSeconds = json['resendAfterSeconds'];
+    if (challengeId is! String ||
+        challengeId.isEmpty ||
+        expiresInSeconds is! num ||
+        expiresInSeconds < 0 ||
+        resendAfterSeconds is! num ||
+        resendAfterSeconds < 0) {
+      throw const FormatException('Invalid OTP challenge response');
+    }
+    return OtpChallengeResponse(
+      challengeId: challengeId,
+      expiresInSeconds: expiresInSeconds.toInt(),
+      resendAfterSeconds: resendAfterSeconds.toInt(),
+    );
+  }
+}
+
+class PasswordResetVerificationResponse {
+  const PasswordResetVerificationResponse({
+    required this.challengeId,
+    required this.resetToken,
+    required this.expiresInSeconds,
+  });
+
+  final String challengeId;
+  final String resetToken;
+  final int expiresInSeconds;
+
+  factory PasswordResetVerificationResponse.fromJson(
+    Map<String, dynamic> json,
+  ) {
+    final challengeId = json['challengeId'];
+    final resetToken = json['resetToken'];
+    final expiresInSeconds = json['expiresInSeconds'];
+    if (challengeId is! String ||
+        challengeId.isEmpty ||
+        resetToken is! String ||
+        resetToken.isEmpty ||
+        expiresInSeconds is! num ||
+        expiresInSeconds <= 0) {
+      throw const FormatException('Invalid password reset response');
+    }
+    return PasswordResetVerificationResponse(
+      challengeId: challengeId,
+      resetToken: resetToken,
+      expiresInSeconds: expiresInSeconds.toInt(),
     );
   }
 }

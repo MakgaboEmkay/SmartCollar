@@ -126,6 +126,52 @@ class FarmPageResponse {
   }
 }
 
+class FarmMemberResponse {
+  const FarmMemberResponse({
+    required this.farmId,
+    required this.userId,
+    required this.fullName,
+    required this.role,
+    required this.createdAt,
+  });
+
+  final int farmId;
+  final int userId;
+  final String fullName;
+  final String role;
+  final DateTime createdAt;
+
+  factory FarmMemberResponse.fromJson(Map<String, dynamic> json) {
+    final farmId = json['farmId'];
+    final userId = json['userId'];
+    final fullName = json['fullName'];
+    final role = json['role'];
+    final createdAt = json['createdAt'];
+    final parsedCreatedAt = createdAt is String
+        ? DateTime.tryParse(createdAt)
+        : null;
+    if (farmId is! num ||
+        !farmId.isFinite ||
+        farmId % 1 != 0 ||
+        userId is! num ||
+        !userId.isFinite ||
+        userId % 1 != 0 ||
+        fullName is! String ||
+        role is! String ||
+        parsedCreatedAt == null) {
+      throw const FormatException('Invalid farm member response');
+    }
+
+    return FarmMemberResponse(
+      farmId: farmId.toInt(),
+      userId: userId.toInt(),
+      fullName: fullName,
+      role: role,
+      createdAt: parsedCreatedAt.toUtc(),
+    );
+  }
+}
+
 String? _optionalString(Map<String, dynamic> json, String key) {
   final value = json[key];
   if (value != null && value is! String) {

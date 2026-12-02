@@ -261,7 +261,17 @@ SmartCollarApp _app(http.Client farmHttpClient, {int expiresIn = 900}) {
   final authApiClient = AuthApiClient(
     baseUrl: 'http://api.test',
     client: MockClient((request) async {
-      expect(request.url.path, '/api/auth/login');
+      if (request.url.path == '/api/auth/login') {
+        return http.Response(
+          jsonEncode({
+            'challengeId': 'farm-login-challenge',
+            'expiresInSeconds': 300,
+            'resendAfterSeconds': 60,
+          }),
+          200,
+        );
+      }
+      expect(request.url.path, '/api/auth/verify-otp');
       return http.Response(
         jsonEncode({
           'accessToken': 'synthetic-farm-access-token',
@@ -297,6 +307,8 @@ Future<void> _signIn(WidgetTester tester) async {
     'test-password',
   );
   await _tapAndSettle(tester, find.byKey(const Key('login.submit')));
+  await _enterVisible(tester, find.byKey(const Key('otp.code')), '123456');
+  await _tapAndSettle(tester, find.byKey(const Key('otp.verify')));
 }
 
 Future<void> _openFarmList(WidgetTester tester, {bool settle = true}) async {

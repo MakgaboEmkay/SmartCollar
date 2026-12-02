@@ -6,12 +6,14 @@ class AuthenticatedHomeScreen extends StatelessWidget {
   const AuthenticatedHomeScreen({
     required this.user,
     required this.onManageFarms,
+    required this.onMonitorLivestock,
     required this.onLogout,
     super.key,
   });
 
   final UserProfileResponse user;
   final VoidCallback onManageFarms;
+  final VoidCallback onMonitorLivestock;
   final VoidCallback onLogout;
 
   @override
@@ -70,10 +72,7 @@ class AuthenticatedHomeScreen extends StatelessWidget {
                       if (user.phoneNumber != null &&
                           user.phoneNumber!.isNotEmpty) ...[
                         const SizedBox(height: 12),
-                        _ProfileLine(
-                          label: 'Phone',
-                          value: user.phoneNumber!,
-                        ),
+                        _ProfileLine(label: 'Phone', value: user.phoneNumber!),
                       ],
                       const SizedBox(height: 28),
                       FilledButton.icon(
@@ -82,19 +81,12 @@ class AuthenticatedHomeScreen extends StatelessWidget {
                         icon: const Icon(Icons.agriculture_outlined),
                         label: const Text('Manage farms'),
                       ),
-                      const SizedBox(height: 24),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFEAF2EC),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Text(
-                          'Livestock monitoring features will be available '
-                          'in a future SmartCollar milestone.',
-                          style: theme.textTheme.bodyMedium,
-                        ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        key: const Key('dashboard.monitorLivestock'),
+                        onPressed: onMonitorLivestock,
+                        icon: const Icon(Icons.sensors_outlined),
+                        label: const Text('Monitor livestock'),
                       ),
                     ],
                   ),
@@ -109,11 +101,7 @@ class AuthenticatedHomeScreen extends StatelessWidget {
 }
 
 class _ProfileLine extends StatelessWidget {
-  const _ProfileLine({
-    required this.label,
-    required this.value,
-    super.key,
-  });
+  const _ProfileLine({required this.label, required this.value, super.key});
 
   final String label;
   final String value;
@@ -125,10 +113,7 @@ class _ProfileLine extends StatelessWidget {
       children: [
         SizedBox(
           width: 90,
-          child: Text(
-            label,
-            style: Theme.of(context).textTheme.labelLarge,
-          ),
+          child: Text(label, style: Theme.of(context).textTheme.labelLarge),
         ),
         Expanded(child: SelectableText(value)),
       ],

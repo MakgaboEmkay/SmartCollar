@@ -63,6 +63,18 @@ public class UserService {
 		return userRepository.save(user);
 	}
 
+	@Transactional
+	public User updatePasswordHash(Long userId, String passwordHash) {
+		validateRequiredText(passwordHash, "Password hash");
+		if (passwordHash.length() > 255) {
+			throw new IllegalArgumentException("Password hash exceeds the database column length");
+		}
+		User user = userRepository.findByIdForUpdate(userId)
+				.orElseThrow(() -> new ResourceNotFoundException("User not found"));
+		user.setPasswordHash(passwordHash);
+		return userRepository.save(user);
+	}
+
 	private void validateRequiredText(String value, String fieldName) {
 		if (!StringUtils.hasText(value)) {
 			throw new IllegalArgumentException(fieldName + " must not be blank");

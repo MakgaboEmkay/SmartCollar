@@ -31,8 +31,15 @@ class AuthSession extends ChangeNotifier {
     return _authGateway.register(request);
   }
 
-  Future<UserProfileResponse> login(LoginRequest request) async {
-    final response = await _authGateway.login(request);
+  Future<OtpChallengeResponse> login(LoginRequest request) {
+    return _authGateway.login(request);
+  }
+
+  Future<UserProfileResponse> verifyLoginOtp(
+    String challengeId,
+    String code,
+  ) async {
+    final response = await _authGateway.verifyLoginOtp(challengeId, code);
     _accessTokenExpiryTimer?.cancel();
     _accessToken = response.accessToken;
     _user = response.user;
@@ -45,6 +52,33 @@ class AuthSession extends ChangeNotifier {
     );
     notifyListeners();
     return response.user;
+  }
+
+  Future<OtpChallengeResponse> resendOtp(String challengeId) {
+    return _authGateway.resendOtp(challengeId);
+  }
+
+  Future<OtpChallengeResponse> requestPasswordReset(String email) {
+    return _authGateway.forgotPassword(email);
+  }
+
+  Future<PasswordResetVerificationResponse> verifyPasswordResetOtp(
+    String challengeId,
+    String code,
+  ) {
+    return _authGateway.verifyPasswordResetOtp(challengeId, code);
+  }
+
+  Future<void> resetPassword({
+    required String challengeId,
+    required String resetToken,
+    required String newPassword,
+  }) {
+    return _authGateway.resetPassword(
+      challengeId: challengeId,
+      resetToken: resetToken,
+      newPassword: newPassword,
+    );
   }
 
   String? _accessTokenForAuthenticatedRequest() {

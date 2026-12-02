@@ -1,6 +1,7 @@
 package za.co.smartcollar.api.auth;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -15,13 +16,37 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import za.co.smartcollar.api.service.exception.FarmAccessDeniedException;
 import za.co.smartcollar.api.service.exception.ResourceConflictException;
 import za.co.smartcollar.api.service.exception.ResourceNotFoundException;
+import za.co.smartcollar.api.auth.otp.OtpConfigurationException;
+import za.co.smartcollar.api.auth.otp.OtpDeliveryException;
+import za.co.smartcollar.api.auth.otp.OtpRateLimitException;
+import za.co.smartcollar.api.auth.otp.OtpVerificationException;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
 
 	@ExceptionHandler(BadCredentialsException.class)
 	public ResponseEntity<ProblemDetail> badCredentials() {
-		return problem(HttpStatus.UNAUTHORIZED, "Invalid email or password");
+		return noStoreProblem(HttpStatus.UNAUTHORIZED, "Invalid email or password");
+	}
+
+	@ExceptionHandler(OtpVerificationException.class)
+	public ResponseEntity<ProblemDetail> invalidOtp() {
+		return noStoreProblem(HttpStatus.UNAUTHORIZED, "Verification is invalid or expired");
+	}
+
+	@ExceptionHandler(OtpRateLimitException.class)
+	public ResponseEntity<ProblemDetail> otpRateLimited() {
+		return noStoreProblem(HttpStatus.TOO_MANY_REQUESTS, "Too many requests. Try again later.");
+	}
+
+	@ExceptionHandler(OtpConfigurationException.class)
+	public ResponseEntity<ProblemDetail> otpConfigurationFailure(OtpConfigurationException exception) {
+		return noStoreProblem(HttpStatus.SERVICE_UNAVAILABLE, exception.getMessage());
+	}
+
+	@ExceptionHandler(OtpDeliveryException.class)
+	public ResponseEntity<ProblemDetail> otpDeliveryFailure() {
+		return noStoreProblem(HttpStatus.SERVICE_UNAVAILABLE, "Email delivery failed. Please try again later.");
 	}
 
 	@ExceptionHandler(AuthenticationCredentialsNotFoundException.class)
@@ -77,5 +102,11 @@ public class ApiExceptionHandler {
 
 	private ResponseEntity<ProblemDetail> problem(HttpStatus status, String detail) {
 		return ResponseEntity.status(status).body(ProblemDetail.forStatusAndDetail(status, detail));
+	}
+
+	private ResponseEntity<ProblemDetail> noStoreProblem(HttpStatus status, String detail) {
+		return ResponseEntity.status(status)
+				.header(HttpHeaders.CACHE_CONTROL, "no-store")
+				.body(ProblemDetail.forStatusAndDetail(status, detail));
 	}
 }

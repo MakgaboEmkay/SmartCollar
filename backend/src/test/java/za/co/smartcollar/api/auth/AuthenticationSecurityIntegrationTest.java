@@ -3,6 +3,7 @@ package za.co.smartcollar.api.auth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -24,7 +25,12 @@ import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.context.annotation.Import;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.mock.web.MockHttpServletRequest;
 import za.co.smartcollar.api.entity.Farm;
+import za.co.smartcollar.api.entity.OtpPurpose;
 import za.co.smartcollar.api.entity.User;
 import za.co.smartcollar.api.repository.UserRepository;
 import za.co.smartcollar.api.service.FarmAuthorizationService;
@@ -33,6 +39,7 @@ import za.co.smartcollar.api.service.exception.FarmAccessDeniedException;
 
 @SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:smartcollar_auth_test;MODE=MySQL;DB_CLOSE_DELAY=-1")
 @AutoConfigureMockMvc
+@Import(TestOtpEmailConfiguration.class)
 class AuthenticationSecurityIntegrationTest {
 
 	private static final String PASSWORD = "correct horse battery staple";
@@ -54,6 +61,12 @@ class AuthenticationSecurityIntegrationTest {
 
 	@Autowired
 	private FarmAuthorizationService farmAuthorizationService;
+
+	@Autowired
+	private TestOtpEmailSender otpEmailSender;
+
+	@Autowired
+	private CorsConfigurationSource corsConfigurationSource;
 
 	@Test
 	void registersUserAndReturnsOnlySafeProfileFields() throws Exception {
@@ -83,11 +96,19 @@ class AuthenticationSecurityIntegrationTest {
 	}
 
 	@Test
-	void loginReturnsBearerTokenAndSafeProfile() throws Exception {
+	void loginReturnsPendingChallengeAndOtpVerificationIssuesBearerToken() throws Exception {
 		String email = uniqueEmail();
 		register(email);
 
-		MvcResult result = login(email, PASSWORD);
+		MvcResult pending = login(email, PASSWORD);
+		assertThat(pending.getResponse().getStatus()).isEqualTo(200);
+		String pendingResponse = pending.getResponse().getContentAsString();
+		assertThat(pendingResponse).contains("\"expiresInSeconds\":300")
+				.doesNotContain("accessToken", PASSWORD, "$2a$", "$2b$");
+		String challengeId = extractJsonString(pendingResponse, "challengeId");
+		String code = otpEmailSender.latestCode(email, OtpPurpose.LOGIN);
+		MvcResult result = verifyLoginOtp(challengeId, code);
+
 		assertThat(result.getResponse().getStatus()).isEqualTo(200);
 		String response = result.getResponse().getContentAsString();
 		assertThat(extractJsonString(response, "accessToken")).isNotBlank();
@@ -130,7 +151,7 @@ class AuthenticationSecurityIntegrationTest {
 		String email = uniqueEmail();
 		register(email);
 		User user = userRepository.findByEmail(email).orElseThrow();
-		String token = extractJsonString(login(email, PASSWORD).getResponse().getContentAsString(), "accessToken");
+		String token = authenticatedToken(email, PASSWORD);
 
 		mockMvc.perform(get("/api/test/identity")
 						.param("userId", Long.toString(user.getId() + 1000))
@@ -151,6 +172,29 @@ class AuthenticationSecurityIntegrationTest {
 	void protectedEndpointRejectsUnauthenticatedRequest() throws Exception {
 		mockMvc.perform(get("/api/test/identity"))
 				.andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void flutterOriginCanPreflightPasswordRecoveryPost() throws Exception {
+		MockHttpServletRequest corsRequest = new MockHttpServletRequest();
+		corsRequest.setRequestURI("/api/auth/forgot-password");
+		CorsConfiguration corsConfiguration = corsConfigurationSource.getCorsConfiguration(corsRequest);
+		assertThat(corsConfiguration).isNotNull();
+		assertThat(corsConfiguration.getAllowedOrigins()).contains("http://127.0.0.1:7357");
+
+		MvcResult result = mockMvc.perform(options("/api/auth/forgot-password")
+						.header("Origin", "http://127.0.0.1:7357")
+						.header("Access-Control-Request-Method", "POST")
+						.header("Access-Control-Request-Headers", "content-type"))
+				.andReturn();
+
+		assertThat(result.getResponse().getStatus()).isEqualTo(200);
+		assertThat(result.getResponse().getHeader("Access-Control-Allow-Origin"))
+				.isEqualTo("http://127.0.0.1:7357");
+		assertThat(result.getResponse().getHeader("Access-Control-Allow-Methods"))
+				.contains("POST");
+		assertThat(result.getResponse().getHeader("Access-Control-Allow-Headers"))
+				.containsIgnoringCase("content-type");
 	}
 
 	@Test
@@ -185,6 +229,21 @@ class AuthenticationSecurityIntegrationTest {
 						.contentType(MediaType.APPLICATION_JSON)
 						.content("{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}"))
 				.andReturn();
+	}
+
+	private MvcResult verifyLoginOtp(String challengeId, String code) throws Exception {
+		return mockMvc.perform(post("/api/auth/verify-otp")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"challengeId\":\"" + challengeId + "\",\"code\":\"" + code + "\"}"))
+				.andReturn();
+	}
+
+	private String authenticatedToken(String email, String password) throws Exception {
+		MvcResult pending = login(email, password);
+		String challengeId = extractJsonString(pending.getResponse().getContentAsString(), "challengeId");
+		String code = otpEmailSender.latestCode(email, OtpPurpose.LOGIN);
+		MvcResult verified = verifyLoginOtp(challengeId, code);
+		return extractJsonString(verified.getResponse().getContentAsString(), "accessToken");
 	}
 
 	private String registrationJson(String email) {

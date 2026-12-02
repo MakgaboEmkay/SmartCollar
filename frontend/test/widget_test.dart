@@ -72,14 +72,31 @@ void main() {
     expect(find.byKey(const Key('dashboard.welcome')), findsNothing);
   });
 
-  testWidgets('successful login shows safe profile and logout clears session', (
+  testWidgets('dashboard stays protected until OTP verification succeeds', (
     tester,
   ) async {
     var loginRequests = 0;
+    var verifyRequests = 0;
     final apiClient = _apiClient((request) async {
-      expect(request.url.path, '/api/auth/login');
       expect(request.headers['authorization'], isNull);
-      loginRequests++;
+      if (request.url.path == '/api/auth/login') {
+        loginRequests++;
+        return http.Response(
+          jsonEncode({
+            'challengeId': 'login-challenge',
+            'expiresInSeconds': 300,
+            'resendAfterSeconds': 60,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      expect(request.url.path, '/api/auth/verify-otp');
+      expect(jsonDecode(request.body), {
+        'challengeId': 'login-challenge',
+        'code': '123456',
+      });
+      verifyRequests++;
       return http.Response(
         jsonEncode({
           'accessToken': 'test-token-never-rendered',
@@ -114,6 +131,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(loginRequests, 1);
+    expect(find.text('Verify your email'), findsOneWidget);
+    expect(find.byKey(const Key('dashboard.welcome')), findsNothing);
+    await _enterTextVisible(
+      tester,
+      find.byKey(const Key('otp.code')),
+      '123456',
+    );
+    await _tapVisible(tester, find.byKey(const Key('otp.verify')));
+    await tester.pumpAndSettle();
+
+    expect(verifyRequests, 1);
     expect(find.text('Welcome, Example Farmer'), findsOneWidget);
     expect(find.text('farmer@example.test'), findsOneWidget);
     expect(find.text('555-0101'), findsOneWidget);
@@ -169,15 +197,9 @@ void main() {
     response.complete(
       http.Response(
         jsonEncode({
-          'accessToken': 'test-token-never-rendered',
-          'tokenType': 'Bearer',
-          'expiresIn': 900,
-          'user': {
-            'id': 42,
-            'email': 'farmer@example.test',
-            'fullName': 'Example Farmer',
-            'phoneNumber': null,
-          },
+          'challengeId': 'pending-challenge',
+          'expiresInSeconds': 300,
+          'resendAfterSeconds': 60,
         }),
         200,
       ),
@@ -261,6 +283,127 @@ void main() {
     expect(find.text('Enter your email address.'), findsOneWidget);
     expect(find.text('Enter your password.'), findsOneWidget);
     expect(requests, 0);
+  });
+
+  testWidgets('invalid OTP input cannot reach the verification endpoint', (
+    tester,
+  ) async {
+    var verificationRequests = 0;
+    final apiClient = _apiClient((request) async {
+      if (request.url.path == '/api/auth/login') {
+        return http.Response(
+          jsonEncode({
+            'challengeId': 'login-challenge',
+            'expiresInSeconds': 300,
+            'resendAfterSeconds': 60,
+          }),
+          200,
+        );
+      }
+      verificationRequests++;
+      return http.Response('{}', 200);
+    });
+
+    await tester.pumpWidget(SmartCollarApp(authApiClient: apiClient));
+    await _tapVisible(tester, find.text('Sign in').first);
+    await _enterTextVisible(
+      tester,
+      find.byKey(const Key('login.email')),
+      'farmer@example.test',
+    );
+    await _enterTextVisible(
+      tester,
+      find.byKey(const Key('login.password')),
+      'long-enough-password',
+    );
+    await _tapVisible(tester, find.byKey(const Key('login.submit')));
+    await _enterTextVisible(tester, find.byKey(const Key('otp.code')), '12345');
+    await _tapVisible(tester, find.byKey(const Key('otp.verify')));
+
+    expect(find.text('Enter the six-digit code.'), findsOneWidget);
+    expect(verificationRequests, 0);
+    expect(find.byKey(const Key('dashboard.welcome')), findsNothing);
+  });
+
+  testWidgets('password recovery requires OTP verification before reset', (
+    tester,
+  ) async {
+    final paths = <String>[];
+    final apiClient = _apiClient((request) async {
+      paths.add(request.url.path);
+      switch (request.url.path) {
+        case '/api/auth/forgot-password':
+          return http.Response(
+            jsonEncode({
+              'challengeId': 'recovery-challenge',
+              'expiresInSeconds': 300,
+              'resendAfterSeconds': 60,
+            }),
+            202,
+          );
+        case '/api/auth/verify-password-reset-otp':
+          return http.Response(
+            jsonEncode({
+              'challengeId': 'recovery-challenge',
+              'resetToken': 'one-time-reset-token',
+              'expiresInSeconds': 600,
+            }),
+            200,
+          );
+        case '/api/auth/reset-password':
+          return http.Response('', 204);
+        default:
+          fail('Unexpected API request: ${request.url.path}');
+      }
+    });
+
+    await tester.pumpWidget(SmartCollarApp(authApiClient: apiClient));
+    await _tapVisible(tester, find.text('Sign in').first);
+    await _tapVisible(tester, find.byKey(const Key('login.forgotPassword')));
+    await _enterTextVisible(
+      tester,
+      find.byKey(const Key('recovery.email')),
+      'farmer@example.test',
+    );
+    await _tapVisible(tester, find.byKey(const Key('recovery.submit')));
+
+    expect(
+      find.text('Enter the six-digit recovery code sent to your email.'),
+      findsOneWidget,
+    );
+    expect(find.text('Resend code in 01:00'), findsOneWidget);
+    await _enterTextVisible(
+      tester,
+      find.byKey(const Key('otp.code')),
+      '654321',
+    );
+    await _tapVisible(tester, find.byKey(const Key('otp.verify')));
+
+    expect(find.text('Create a new password'), findsOneWidget);
+    await _enterTextVisible(
+      tester,
+      find.byKey(const Key('reset.password')),
+      'new-password-long',
+    );
+    await _enterTextVisible(
+      tester,
+      find.byKey(const Key('reset.confirmPassword')),
+      'new-password-long',
+    );
+    await _tapVisible(tester, find.byKey(const Key('reset.submit')));
+
+    expect(
+      find.text(
+        'Your password has been updated. Sign in with your new password.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('dashboard.welcome')), findsNothing);
+    expect(paths, [
+      '/api/auth/forgot-password',
+      '/api/auth/verify-password-reset-otp',
+      '/api/auth/reset-password',
+    ]);
   });
 
   testWidgets('invalid credentials are shown as a safe friendly error', (

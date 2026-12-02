@@ -81,6 +81,7 @@ namespace SmartCollar.Editor
 
             BuildExteriorPrototypeCore(activeScene);
             ValidateElectronicsPrototypeInBatchMode();
+            SmartCollarTelemetryBackendTests.RunAllInBatchMode();
         }
 
         /// <summary>
@@ -405,6 +406,9 @@ namespace SmartCollar.Editor
                     dashboard.DisplayedLiveStatus.Contains("LIVE") &&
                     dashboard.DisplayedLastUpdate.Contains("LAST UPDATE"),
                 "The telemetry dashboard is missing its live/update indicators.");
+            Require(dashboard.DisplayedBackendStatus.Contains("BACKEND") &&
+                    prototype.GetComponent<TelemetryBackendIntegration>() != null,
+                "The simulator backend integration status is missing from the dashboard.");
 
             string[] expectedSensorNames =
             {
@@ -1348,6 +1352,9 @@ namespace SmartCollar.Editor
                 canvas,
                 font,
                 telemetrySimulation);
+            TelemetryBackendIntegration backendIntegration =
+                prototypeRoot.gameObject.AddComponent<TelemetryBackendIntegration>();
+            backendIntegration.Configure(telemetrySimulation, telemetryDashboard);
 
             GameObject eventSystemObject = new GameObject(
                 "SmartCollarEventSystem",
@@ -1383,7 +1390,7 @@ namespace SmartCollar.Editor
             panelRect.anchorMax = Vector2.zero;
             panelRect.pivot = Vector2.zero;
             panelRect.anchoredPosition = new Vector2(32f, 32f);
-            panelRect.sizeDelta = new Vector2(430f, 510f);
+            panelRect.sizeDelta = new Vector2(430f, 630f);
 
             Image panelBackground = panelObject.GetComponent<Image>();
             panelBackground.color = new Color(0.035f, 0.065f, 0.095f, 0.98f);
@@ -1419,7 +1426,7 @@ namespace SmartCollar.Editor
                 panelRect,
                 "TelemetryDashboardTitle",
                 font,
-                "COLLAR TELEMETRY",
+                "SIMULATED COLLAR TELEMETRY",
                 new Vector2(18f, -38f),
                 new Vector2(370f, 28f),
                 19,
@@ -1479,6 +1486,16 @@ namespace SmartCollar.Editor
                 10,
                 FontStyle.Normal,
                 bodyColor);
+            Text backendStatusText = CreatePanelText(
+                panelRect,
+                "TelemetryBackendStatus",
+                font,
+                "BACKEND  •  NOT CONFIGURED\nDEVICE AUTH  •  NOT CONFIGURED\nLAST UPLOAD  •  Never\nQUEUE  •  0 pending\nLAST ERROR  •  Configure device credentials locally.",
+                new Vector2(18f, -476f),
+                new Vector2(394f, 112f),
+                9,
+                FontStyle.Normal,
+                bodyColor);
 
             GameObject buttonObject = new GameObject(
                 "TelemetryPauseButton",
@@ -1531,6 +1548,7 @@ namespace SmartCollar.Editor
                 liveStatusIndicator,
                 lastUpdateText,
                 disclaimerText,
+                backendStatusText,
                 sensorNameTexts,
                 readingTexts,
                 statusTexts,

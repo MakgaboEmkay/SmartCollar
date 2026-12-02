@@ -70,10 +70,7 @@ class AuthErrorMessage extends StatelessWidget {
         color: colors.errorContainer,
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Text(
-        message,
-        style: TextStyle(color: colors.onErrorContainer),
-      ),
+      child: Text(message, style: TextStyle(color: colors.onErrorContainer)),
     );
   }
 }

@@ -8,10 +8,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
-import za.co.smartcollar.api.auth.dto.LoginResponse;
 import za.co.smartcollar.api.auth.dto.UserResponse;
+import za.co.smartcollar.api.auth.otp.OtpChallengeIssue;
+import za.co.smartcollar.api.auth.otp.OtpChallengeService;
 import za.co.smartcollar.api.entity.User;
-import za.co.smartcollar.api.security.JwtTokenService;
 import za.co.smartcollar.api.service.UserService;
 
 @Service
@@ -21,16 +21,16 @@ public class AuthenticationService {
 
 	private final UserService userService;
 	private final PasswordEncoder passwordEncoder;
-	private final JwtTokenService jwtTokenService;
+	private final OtpChallengeService otpChallengeService;
 	private final String dummyPasswordHash;
 
 	public AuthenticationService(
 			UserService userService,
 			PasswordEncoder passwordEncoder,
-			JwtTokenService jwtTokenService) {
+			OtpChallengeService otpChallengeService) {
 		this.userService = userService;
 		this.passwordEncoder = passwordEncoder;
-		this.jwtTokenService = jwtTokenService;
+		this.otpChallengeService = otpChallengeService;
 		this.dummyPasswordHash = passwordEncoder.encode(UUID.randomUUID().toString());
 	}
 
@@ -46,14 +46,16 @@ public class AuthenticationService {
 		return UserResponse.from(user);
 	}
 
-	@Transactional(readOnly = true)
-	public LoginResponse login(String email, String password) {
+	@Transactional
+	public OtpChallengeIssue login(String email, String password, String remoteAddress) {
+		String normalizedEmail = normalizeEmail(email);
+		otpChallengeService.enforceLoginRateLimits(normalizedEmail, remoteAddress);
 		if (!StringUtils.hasText(password)
 				|| password.getBytes(StandardCharsets.UTF_8).length > 72) {
 			passwordEncoder.matches("invalid", dummyPasswordHash);
 			throw new BadCredentialsException(INVALID_CREDENTIALS);
 		}
-		User user = userService.findByEmail(normalizeEmail(email)).orElse(null);
+		User user = userService.findByEmail(normalizedEmail).orElse(null);
 		if (user == null) {
 			passwordEncoder.matches(password, dummyPasswordHash);
 			throw new BadCredentialsException(INVALID_CREDENTIALS);
@@ -61,8 +63,7 @@ public class AuthenticationService {
 		if (!passwordEncoder.matches(password, user.getPasswordHash())) {
 			throw new BadCredentialsException(INVALID_CREDENTIALS);
 		}
-		JwtTokenService.IssuedToken token = jwtTokenService.issueAccessToken(user);
-		return new LoginResponse(token.value(), "Bearer", token.expiresInSeconds(), UserResponse.from(user));
+		return otpChallengeService.beginLoginChallenge(user);
 	}
 
 	private String normalizeEmail(String email) {

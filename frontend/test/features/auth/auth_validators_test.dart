@@ -41,5 +41,12 @@ void main() {
         isNotNull,
       );
     });
+
+    test('validates six-digit OTP input', () {
+      expect(AuthValidators.otp('123456'), isNull);
+      expect(AuthValidators.otp('12345'), isNotNull);
+      expect(AuthValidators.otp('12a456'), isNotNull);
+      expect(AuthValidators.otp(null), isNotNull);
+    });
   });
 }

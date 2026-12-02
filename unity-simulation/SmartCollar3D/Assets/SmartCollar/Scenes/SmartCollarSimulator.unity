@@ -225,10 +225,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 0f51145da5f441f8b5b695c32eb6ed97, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::SmartCollar.SmartCollarCameraOrbitController
-  orbitTarget: {fileID: 470292974603540950}
-  informationPanel: {fileID: 470292974603540949}
-  cameraControlPanel: {fileID: 470292974603540948}
-  telemetryDashboard: {fileID: 470292974603540947}
+  orbitTarget: {fileID: 3005785374970280483}
+  informationPanel: {fileID: 3005785374970280482}
+  cameraControlPanel: {fileID: 3005785374970280481}
+  telemetryDashboard: {fileID: 3005785374970280480}
   focusOffset: {x: 0, y: 1.3, z: 0}
   orbitSensitivity: 0.18
   wheelZoomSpeed: 0.015
@@ -526,7 +526,7 @@ BoxCollider:
   serializedVersion: 3
   m_Size: {x: 1, y: 1, z: 1}
   m_Center: {x: 0, y: 0, z: 0}
---- !u!1001 &470292974603540946
+--- !u!1001 &3005785374970280479
 PrefabInstance:
   m_ObjectHideFlags: 0
   serializedVersion: 2
@@ -534,23 +534,23 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 0}
     m_Modifications:
-    - target: {fileID: 972484788227032975, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
+    - target: {fileID: 666786390535744973, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
       propertyPath: m_FontData.m_MinSize
       value: 9
       objectReference: {fileID: 0}
-    - target: {fileID: 1481868852341694578, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
+    - target: {fileID: 2088753128954116732, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
       propertyPath: m_FontData.m_MinSize
       value: 9
       objectReference: {fileID: 0}
-    - target: {fileID: 1890597886481853035, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
+    - target: {fileID: 2501672874500834878, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
       propertyPath: m_FontData.m_MinSize
       value: 9
       objectReference: {fileID: 0}
-    - target: {fileID: 3441875325898258046, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
+    - target: {fileID: 4406329243778000794, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
       propertyPath: m_FontData.m_MinSize
       value: 9
       objectReference: {fileID: 0}
-    - target: {fileID: 3691891598706192610, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
+    - target: {fileID: 4960973298975977264, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
       propertyPath: m_FontData.m_MinSize
       value: 9
       objectReference: {fileID: 0}
@@ -594,23 +594,27 @@ PrefabInstance:
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
       objectReference: {fileID: 0}
-    - target: {fileID: 5398148480059686326, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
-      propertyPath: m_FontData.m_MinSize
-      value: 9
-      objectReference: {fileID: 0}
     - target: {fileID: 7111044676670433998, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
       propertyPath: m_Name
       value: SmartCollarPrototype
+      objectReference: {fileID: 0}
+    - target: {fileID: 7755784266450466077, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
+      propertyPath: m_FontData.m_MinSize
+      value: 9
+      objectReference: {fileID: 0}
+    - target: {fileID: 8439805074972278923, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
+      propertyPath: m_FontData.m_MinSize
+      value: 9
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
     m_AddedComponents: []
   m_SourcePrefab: {fileID: 100100000, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
---- !u!114 &470292974603540947 stripped
+--- !u!114 &3005785374970280480 stripped
 MonoBehaviour:
   m_CorrespondingSourceObject: {fileID: 6399838089179354442, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
-  m_PrefabInstance: {fileID: 470292974603540946}
+  m_PrefabInstance: {fileID: 3005785374970280479}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 0}
   m_Enabled: 1
@@ -618,10 +622,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: b8c50fb99adc2c7409fa100bfd769f78, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::SmartCollar.TelemetryDashboardPanel
---- !u!114 &470292974603540948 stripped
+--- !u!114 &3005785374970280481 stripped
 MonoBehaviour:
   m_CorrespondingSourceObject: {fileID: 6222567029434075341, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
-  m_PrefabInstance: {fileID: 470292974603540946}
+  m_PrefabInstance: {fileID: 3005785374970280479}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 0}
   m_Enabled: 1
@@ -629,10 +633,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 683c2674de4c4cf885d657c7298e9f0c, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::SmartCollar.CameraControlPanel
---- !u!114 &470292974603540949 stripped
+--- !u!114 &3005785374970280482 stripped
 MonoBehaviour:
   m_CorrespondingSourceObject: {fileID: 2433472265435565172, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
-  m_PrefabInstance: {fileID: 470292974603540946}
+  m_PrefabInstance: {fileID: 3005785374970280479}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 0}
   m_Enabled: 1
@@ -640,10 +644,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4863385eb27b46aabdcc8b37edbb5200, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::SmartCollar.ComponentExplorerPanel
---- !u!4 &470292974603540950 stripped
+--- !u!4 &3005785374970280483 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 5367301455683300627, guid: e65d1bbf2d655e0479b7e5e1f9703241, type: 3}
-  m_PrefabInstance: {fileID: 470292974603540946}
+  m_PrefabInstance: {fileID: 3005785374970280479}
   m_PrefabAsset: {fileID: 0}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
@@ -652,4 +656,4 @@ SceneRoots:
   - {fileID: 1000002}
   - {fileID: 3000003}
   - {fileID: 4000002}
-  - {fileID: 470292974603540946}
+  - {fileID: 3005785374970280479}

@@ -70,6 +70,32 @@ class FarmApiClient {
     return _parseFarm(json);
   }
 
+  Future<FarmMemberResponse> getMember({
+    required int farmId,
+    required int memberUserId,
+  }) async {
+    if (farmId <= 0 || memberUserId <= 0) {
+      throw const FarmApiException('The farm member could not be found.');
+    }
+    final json = await _request(
+      'GET',
+      Uri.parse(
+        '$_baseUrl/api/farms/${Uri.encodeComponent('$farmId')}/members/'
+        '${Uri.encodeComponent('$memberUserId')}',
+      ),
+      expectedStatusCode: 200,
+    );
+    try {
+      final member = FarmMemberResponse.fromJson(json);
+      if (member.farmId != farmId || member.userId != memberUserId) {
+        throw _unexpectedResponse();
+      }
+      return member;
+    } on FormatException {
+      throw _unexpectedResponse();
+    }
+  }
+
   Future<FarmResponse> createFarm(FarmRequest request) async {
     final json = await _request(
       'POST',

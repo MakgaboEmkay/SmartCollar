@@ -26,6 +26,7 @@ namespace SmartCollar
         [SerializeField] private Image liveStatusIndicator;
         [SerializeField] private Text lastUpdateText;
         [SerializeField] private Text disclaimerText;
+        [SerializeField] private Text backendStatusText;
         [SerializeField] private Text[] sensorNameTexts = new Text[SensorCount];
         [SerializeField] private Text[] readingTexts = new Text[SensorCount];
         [SerializeField] private Text[] statusTexts = new Text[SensorCount];
@@ -34,6 +35,8 @@ namespace SmartCollar
         private readonly TelemetrySeverity[] displayedSeverities = new TelemetrySeverity[SensorCount];
         private float lastSnapshotTime;
         private float nextAgeRefreshTime;
+        private string backendStatusTextValue = string.Empty;
+        private string localDemoFlags = "none";
 
         public RectTransform PanelRect => panelRect;
         public Canvas RootCanvas => rootCanvas;
@@ -42,6 +45,7 @@ namespace SmartCollar
         public string DisplayedLiveStatus => liveStatusText != null ? liveStatusText.text : string.Empty;
         public string DisplayedLastUpdate => lastUpdateText != null ? lastUpdateText.text : string.Empty;
         public string DisplayedDisclaimer => disclaimerText != null ? disclaimerText.text : string.Empty;
+        public string DisplayedBackendStatus => backendStatusText != null ? backendStatusText.text : string.Empty;
         public string PauseButtonLabel => pauseButtonLabel != null ? pauseButtonLabel.text : string.Empty;
         public bool IsPaused => telemetrySimulation != null && telemetrySimulation.IsPaused;
         public bool HasRequiredReferences =>
@@ -54,6 +58,7 @@ namespace SmartCollar
             liveStatusIndicator != null &&
             lastUpdateText != null &&
             disclaimerText != null &&
+            backendStatusText != null &&
             HasValidRows();
         public bool IsVisible =>
             isActiveAndEnabled &&
@@ -75,6 +80,7 @@ namespace SmartCollar
             Image liveIndicator,
             Text lastUpdate,
             Text disclaimer,
+            Text backendStatus,
             Text[] sensorNames,
             Text[] readings,
             Text[] statuses,
@@ -92,6 +98,7 @@ namespace SmartCollar
             liveStatusIndicator = liveIndicator;
             lastUpdateText = lastUpdate;
             disclaimerText = disclaimer;
+            backendStatusText = backendStatus;
             sensorNameTexts = sensorNames;
             readingTexts = readings;
             statusTexts = statuses;
@@ -100,7 +107,37 @@ namespace SmartCollar
             if (!HasRequiredReferences)
                 throw new ArgumentException("The telemetry dashboard references are incomplete.");
 
+            backendStatusText.supportRichText = false;
             Initialize();
+        }
+
+        public void UpdateBackendStatus(
+            string connection,
+            string authentication,
+            string lastSuccessfulUpload,
+            int pending,
+            int accepted,
+            int duplicates,
+            int rejected,
+            string lastError)
+        {
+            if (backendStatusText == null)
+                return;
+
+            string safeError = string.IsNullOrWhiteSpace(lastError)
+                ? "none"
+                : lastError.Replace("\r", " ").Replace("\n", " ");
+            if (safeError.Length > 92)
+                safeError = safeError.Substring(0, 92);
+
+            backendStatusTextValue =
+                "BACKEND  •  " + (connection ?? "UNKNOWN") +
+                "\nDEVICE AUTH  •  " + (authentication ?? "UNKNOWN") +
+                "\nLAST UPLOAD  •  " + (lastSuccessfulUpload ?? "Never") +
+                "\nQUEUE  •  " + pending + " pending  |  +" + accepted +
+                " accepted  /  " + duplicates + " duplicate  /  " + rejected + " rejected" +
+                "\nLAST ERROR  •  " + safeError;
+            RenderBackendStatus();
         }
 
         public void Initialize()
@@ -294,6 +331,7 @@ namespace SmartCollar
                 snapshot.Esp32Operational ? "Control processor active" : "Control processor unavailable",
                 snapshot.Esp32Operational ? "SIMULATED • RUNNING" : "SIMULATED • OFFLINE",
                 snapshot.Esp32Severity);
+            UpdateLocalDemoFlags(snapshot);
 
             if (resetLastUpdateTime)
             {
@@ -335,6 +373,40 @@ namespace SmartCollar
             int ageSeconds = Mathf.FloorToInt(Mathf.Max(0f, Time.unscaledTime - lastSnapshotTime));
             lastUpdateText.text = "LAST UPDATE  •  " +
                                   (ageSeconds == 0 ? "just now" : ageSeconds + "s ago");
+        }
+
+        private void UpdateLocalDemoFlags(SimulatedTelemetrySnapshot snapshot)
+        {
+            System.Collections.Generic.List<string> flags =
+                new System.Collections.Generic.List<string>();
+            AddDemoFlag(flags, "GPS", snapshot.GpsSeverity);
+            AddDemoFlag(flags, "activity", snapshot.MovementSeverity);
+            AddDemoFlag(flags, "temperature", snapshot.TemperatureSeverity);
+            AddDemoFlag(flags, "battery", snapshot.BatterySeverity);
+            AddDemoFlag(flags, "simulated link", snapshot.LoRaSeverity);
+            AddDemoFlag(flags, "simulated processor", snapshot.Esp32Severity);
+            localDemoFlags = flags.Count == 0 ? "none" : string.Join(", ", flags.ToArray());
+            RenderBackendStatus();
+        }
+
+        private static void AddDemoFlag(
+            System.Collections.Generic.List<string> flags,
+            string component,
+            TelemetrySeverity severity)
+        {
+            if (severity != TelemetrySeverity.Normal)
+                flags.Add(component + " " + severity.ToString().ToLowerInvariant());
+        }
+
+        private void RenderBackendStatus()
+        {
+            if (backendStatusText == null)
+                return;
+            string simulatedFlags = "LOCAL SIMULATED FLAGS  •  " + localDemoFlags +
+                                    " (demo only; not veterinary or hardware alerts)";
+            backendStatusText.text = string.IsNullOrEmpty(backendStatusTextValue)
+                ? simulatedFlags
+                : backendStatusTextValue + "\n" + simulatedFlags;
         }
 
         private static string GetActivityStatus(TelemetrySeverity severity)

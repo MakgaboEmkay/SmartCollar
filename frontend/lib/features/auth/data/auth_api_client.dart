@@ -9,7 +9,24 @@ import 'auth_models.dart';
 abstract interface class AuthGateway {
   Future<RegistrationResponse> register(RegistrationRequest request);
 
-  Future<LoginResponse> login(LoginRequest request);
+  Future<OtpChallengeResponse> login(LoginRequest request);
+
+  Future<LoginResponse> verifyLoginOtp(String challengeId, String code);
+
+  Future<OtpChallengeResponse> resendOtp(String challengeId);
+
+  Future<OtpChallengeResponse> forgotPassword(String email);
+
+  Future<PasswordResetVerificationResponse> verifyPasswordResetOtp(
+    String challengeId,
+    String code,
+  );
+
+  Future<void> resetPassword({
+    required String challengeId,
+    required String resetToken,
+    required String newPassword,
+  });
 }
 
 class AuthApiException implements Exception {
@@ -56,11 +73,28 @@ class AuthApiClient implements AuthGateway {
   }
 
   @override
-  Future<LoginResponse> login(LoginRequest request) async {
+  Future<OtpChallengeResponse> login(LoginRequest request) async {
     final json = await _post(
       '/api/auth/login',
       request.toJson(),
       expectedStatusCode: 200,
+    );
+    try {
+      return OtpChallengeResponse.fromJson(json);
+    } on FormatException {
+      throw const AuthApiException(
+        'The server returned an unexpected response. Please try again.',
+      );
+    }
+  }
+
+  @override
+  Future<LoginResponse> verifyLoginOtp(String challengeId, String code) async {
+    final json = await _post(
+      '/api/auth/verify-otp',
+      {'challengeId': challengeId, 'code': code},
+      expectedStatusCode: 200,
+      unauthorizedMessage: 'That verification code is invalid or expired.',
     );
     try {
       return LoginResponse.fromJson(json);
@@ -71,11 +105,130 @@ class AuthApiClient implements AuthGateway {
     }
   }
 
+  @override
+  Future<OtpChallengeResponse> resendOtp(String challengeId) async {
+    final json = await _post(
+      '/api/auth/resend-otp',
+      {'challengeId': challengeId},
+      expectedStatusCode: 200,
+      unauthorizedMessage: 'This verification request is no longer available.',
+    );
+    try {
+      return OtpChallengeResponse.fromJson(json);
+    } on FormatException {
+      throw const AuthApiException(
+        'The server returned an unexpected response. Please try again.',
+      );
+    }
+  }
+
+  @override
+  Future<OtpChallengeResponse> forgotPassword(String email) async {
+    final json = await _post('/api/auth/forgot-password', {
+      'email': email,
+    }, expectedStatusCode: 202);
+    try {
+      return OtpChallengeResponse.fromJson(json);
+    } on FormatException {
+      throw const AuthApiException(
+        'The server returned an unexpected response. Please try again.',
+      );
+    }
+  }
+
+  @override
+  Future<PasswordResetVerificationResponse> verifyPasswordResetOtp(
+    String challengeId,
+    String code,
+  ) async {
+    final json = await _post(
+      '/api/auth/verify-password-reset-otp',
+      {'challengeId': challengeId, 'code': code},
+      expectedStatusCode: 200,
+      unauthorizedMessage: 'That verification code is invalid or expired.',
+    );
+    try {
+      return PasswordResetVerificationResponse.fromJson(json);
+    } on FormatException {
+      throw const AuthApiException(
+        'The server returned an unexpected response. Please try again.',
+      );
+    }
+  }
+
+  @override
+  Future<void> resetPassword({
+    required String challengeId,
+    required String resetToken,
+    required String newPassword,
+  }) async {
+    await _postEmpty(
+      '/api/auth/reset-password',
+      {
+        'challengeId': challengeId,
+        'resetToken': resetToken,
+        'newPassword': newPassword,
+      },
+      unauthorizedMessage:
+          'This password reset authorization is invalid or expired.',
+    );
+  }
+
   Future<Map<String, dynamic>> _post(
     String path,
     Map<String, Object?> payload, {
     required int expectedStatusCode,
+    String? unauthorizedMessage,
   }) async {
+    final response = await _sendPost(path, payload);
+    if (response.statusCode != expectedStatusCode) {
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        throw AuthApiException(
+          'The server returned an unexpected response. Please try again.',
+          statusCode: response.statusCode,
+        );
+      }
+      throw AuthApiException(
+        _friendlyMessage(
+          response.statusCode,
+          _decodeResponse(response.body),
+          unauthorizedMessage: unauthorizedMessage,
+        ),
+        statusCode: response.statusCode,
+      );
+    }
+    return _decodeResponse(response.body);
+  }
+
+  Future<void> _postEmpty(
+    String path,
+    Map<String, Object?> payload, {
+    String? unauthorizedMessage,
+  }) async {
+    final response = await _sendPost(path, payload);
+    if (response.statusCode == 204) {
+      return;
+    }
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      throw AuthApiException(
+        'The server returned an unexpected response. Please try again.',
+        statusCode: response.statusCode,
+      );
+    }
+    throw AuthApiException(
+      _friendlyMessage(
+        response.statusCode,
+        _decodeResponse(response.body),
+        unauthorizedMessage: unauthorizedMessage,
+      ),
+      statusCode: response.statusCode,
+    );
+  }
+
+  Future<http.Response> _sendPost(
+    String path,
+    Map<String, Object?> payload,
+  ) async {
     late final http.Response response;
     try {
       response = await _client
@@ -92,20 +245,7 @@ class AuthApiClient implements AuthGateway {
     } on TimeoutException {
       throw const AuthApiException('The request timed out. Please try again.');
     }
-
-    if (response.statusCode != expectedStatusCode) {
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        throw AuthApiException(
-          'The server returned an unexpected response. Please try again.',
-          statusCode: response.statusCode,
-        );
-      }
-      throw AuthApiException(
-        _friendlyMessage(response.statusCode, _decodeResponse(response.body)),
-        statusCode: response.statusCode,
-      );
-    }
-    return _decodeResponse(response.body);
+    return response;
   }
 
   Map<String, dynamic> _decodeResponse(String body) {
@@ -124,10 +264,14 @@ class AuthApiClient implements AuthGateway {
     );
   }
 
-  String _friendlyMessage(int statusCode, Map<String, dynamic> body) {
+  String _friendlyMessage(
+    int statusCode,
+    Map<String, dynamic> body, {
+    String? unauthorizedMessage,
+  }) {
     final problem = ApiProblem.fromJson(body);
     if (statusCode == 401) {
-      return 'Email or password is incorrect.';
+      return unauthorizedMessage ?? 'Email or password is incorrect.';
     }
     if (statusCode == 409) {
       return 'These details conflict with existing information. Please review them and try again.';
@@ -139,7 +283,13 @@ class AuthApiClient implements AuthGateway {
       }
       return 'Some information is invalid. Please check the form and try again.';
     }
+    if (statusCode == 429) {
+      return 'Too many attempts. Please wait a moment and try again.';
+    }
     if (statusCode >= 500) {
+      if (problem.detail?.toLowerCase().contains('configure') ?? false) {
+        return 'Email verification is not configured on this server. Please contact support.';
+      }
       return 'SmartCollar is temporarily unavailable. Please try again later.';
     }
     return 'We could not complete that request. Please try again.';

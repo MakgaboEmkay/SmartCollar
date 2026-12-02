@@ -223,10 +223,11 @@ class RestApiControllerIntegrationTest {
 				owner.user().getId(), farm.getId(), animalId, "SIMULATED", "collar-dependency", "Daisy collar");
 		mockMvc.perform(delete(animals + "/" + animalId).header("Authorization", owner.token()))
 				.andExpect(status().isConflict());
-		collarService.deleteCollar(owner.user().getId(), farm.getId(), collar.getId());
-		mockMvc.perform(delete(animals + "/" + animalId).header("Authorization", owner.token()))
-				.andExpect(status().isNoContent());
-		assertThat(animalRepository.findById(animalId)).isEmpty();
+		org.assertj.core.api.Assertions.assertThatThrownBy(
+						() -> collarService.deleteCollar(owner.user().getId(), farm.getId(), collar.getId()))
+				.isInstanceOf(za.co.smartcollar.api.service.exception.ResourceConflictException.class);
+		assertThat(collarRepository.findById(collar.getId())).isPresent();
+		assertThat(animalRepository.findById(animalId)).isPresent();
 	}
 
 	@Test
@@ -327,8 +328,8 @@ class RestApiControllerIntegrationTest {
 						.header("Authorization", owner.token()))
 				.andExpect(status().isNoContent());
 		mockMvc.perform(delete(collars + "/" + collarId).header("Authorization", owner.token()))
-				.andExpect(status().isNoContent());
-		assertThat(collarRepository.findById(collarId)).isEmpty();
+				.andExpect(status().isConflict());
+		assertThat(collarRepository.findById(collarId)).isPresent();
 	}
 
 	@Test

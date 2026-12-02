@@ -127,19 +127,13 @@ class _BrandMark extends StatelessWidget {
             color: color,
             borderRadius: BorderRadius.circular(14),
           ),
-          child: const Icon(
-            Icons.pets_rounded,
-            color: Colors.white,
-            size: 24,
-          ),
+          child: const Icon(Icons.pets_rounded, color: Colors.white, size: 24),
         ),
         const SizedBox(width: 12),
         Text(
           'SMARTCOLLAR',
-          style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                color: const Color(0xFF33483D),
-                letterSpacing: 1.4,
-              ),
+          style: Theme.of(context).textTheme.labelLarge
+              ?.copyWith(color: const Color(0xFF33483D), letterSpacing: 1.4),
         ),
       ],
     );

@@ -2,15 +2,19 @@ package za.co.smartcollar.api.service;
 
 import java.util.List;
 import java.util.Set;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import za.co.smartcollar.api.entity.Animal;
 import za.co.smartcollar.api.entity.Collar;
+import za.co.smartcollar.api.entity.CollarAnimalAssignment;
 import za.co.smartcollar.api.entity.Farm;
 import za.co.smartcollar.api.repository.AnimalRepository;
 import za.co.smartcollar.api.repository.CollarRepository;
+import za.co.smartcollar.api.repository.CollarAnimalAssignmentRepository;
 import za.co.smartcollar.api.repository.SensorRepository;
 import za.co.smartcollar.api.service.exception.ResourceConflictException;
 import za.co.smartcollar.api.service.exception.ResourceNotFoundException;
@@ -25,16 +29,19 @@ public class CollarService {
 	private final AnimalRepository animalRepository;
 	private final CollarRepository collarRepository;
 	private final SensorRepository sensorRepository;
+	private final CollarAnimalAssignmentRepository assignmentRepository;
 
 	public CollarService(
 			FarmAuthorizationService authorizationService,
 			AnimalRepository animalRepository,
 			CollarRepository collarRepository,
-			SensorRepository sensorRepository) {
+			SensorRepository sensorRepository,
+			CollarAnimalAssignmentRepository assignmentRepository) {
 		this.authorizationService = authorizationService;
 		this.animalRepository = animalRepository;
 		this.collarRepository = collarRepository;
 		this.sensorRepository = sensorRepository;
+		this.assignmentRepository = assignmentRepository;
 	}
 
 	@Transactional
@@ -47,7 +54,11 @@ public class CollarService {
 		Collar collar = new Collar(farm, animal, collarType);
 		collar.setDeviceIdentifier(deviceIdentifier);
 		collar.setName(name);
-		return collarRepository.save(collar);
+		collar = collarRepository.saveAndFlush(collar);
+		if (animal != null) {
+			startAssignment(collar, animal.getId(), Instant.now().truncatedTo(ChronoUnit.MICROS));
+		}
+		return collar;
 	}
 
 	@Transactional(readOnly = true)
@@ -83,6 +94,19 @@ public class CollarService {
 		validateCollarType(collarType);
 		ensureDeviceIdentifierAvailable(deviceIdentifier, collarId);
 		Animal animal = animalId == null ? null : findAnimalInFarm(animalId, farmId);
+		Long previousAnimalId = collar.getAnimalId();
+		if (!java.util.Objects.equals(previousAnimalId, animalId)) {
+			Instant changedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+			assignmentRepository.findFirstByCollarIdAndFarmIdAndEndedAtIsNull(collarId, farmId)
+					.ifPresent(current -> {
+						if (!changedAt.isAfter(current.getStartedAt())) {
+							throw new IllegalArgumentException("Assignment change must occur after its start time");
+						}
+						current.setEndedAt(changedAt);
+						assignmentRepository.saveAndFlush(current);
+					});
+			if (animal != null) startAssignment(collar, animal.getId(), changedAt);
+		}
 		collar.setAnimal(animal);
 		collar.setCollarType(collarType);
 		collar.setDeviceIdentifier(deviceIdentifier);
@@ -98,12 +122,22 @@ public class CollarService {
 		if (sensorRepository.existsByCollar_IdAndFarm_Id(collarId, farmId)) {
 			throw new ResourceConflictException("Collar cannot be deleted while sensors are assigned to it");
 		}
+		if (assignmentRepository.existsByCollarIdAndFarmId(collarId, farmId)) {
+			throw new ResourceConflictException("Collar cannot be deleted while assignment history is retained");
+		}
 		collarRepository.delete(collar);
 	}
 
 	private Animal findAnimalInFarm(Long animalId, Long farmId) {
 		return animalRepository.findByIdAndFarm_Id(animalId, farmId)
 				.orElseThrow(() -> new ResourceNotFoundException("Animal not found in this farm"));
+	}
+
+	private void startAssignment(Collar collar, Long animalId, Instant startedAt) {
+		if (assignmentRepository.countOverlaps(collar.getId(), collar.getFarm().getId(), startedAt, null) > 0) {
+			throw new ResourceConflictException("Assignment period overlaps an existing collar assignment");
+		}
+		assignmentRepository.save(new CollarAnimalAssignment(collar.getId(), collar.getFarm().getId(), animalId, startedAt, null));
 	}
 
 	private Collar findCollarInFarm(Long collarId, Long farmId) {

@@ -1,0 +1,1 @@
+"""SmartCollar ML service tests."""

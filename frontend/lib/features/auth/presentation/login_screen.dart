@@ -5,6 +5,8 @@ import '../data/auth_api_client.dart';
 import '../data/auth_models.dart';
 import 'auth_page_shell.dart';
 import 'auth_validators.dart';
+import 'forgot_password_screen.dart';
+import 'otp_verification_screen.dart';
 import 'registration_screen.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -47,14 +49,21 @@ class _LoginScreenState extends State<LoginScreen> {
     });
 
     try {
-      await widget.session.login(
+      final challenge = await widget.session.login(
         LoginRequest(
           email: _emailController.text.trim(),
           password: _passwordController.text,
         ),
       );
       if (mounted) {
-        Navigator.of(context).popUntil((route) => route.isFirst);
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute<void>(
+            builder: (_) => OtpVerificationScreen(
+              session: widget.session,
+              challenge: challenge,
+            ),
+          ),
+        );
       }
     } on AuthApiException catch (exception) {
       if (mounted) {
@@ -137,6 +146,21 @@ class _LoginScreenState extends State<LoginScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Text('Sign in'),
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                key: const Key('login.forgotPassword'),
+                onPressed: _isLoading
+                    ? null
+                    : () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              ForgotPasswordScreen(session: widget.session),
+                        ),
+                      ),
+                child: const Text('Forgot password?'),
+              ),
             ),
             const SizedBox(height: 12),
             TextButton(

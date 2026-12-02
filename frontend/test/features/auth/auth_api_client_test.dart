@@ -9,7 +9,7 @@ import 'package:smartcollar_frontend/features/auth/data/auth_models.dart';
 void main() {
   group('AuthApiClient', () {
     test(
-      'sends exact login contract and parses token and safe profile',
+      'sends exact login contract and parses pending OTP challenge',
       () async {
         final client = AuthApiClient(
           baseUrl: 'http://api.test/',
@@ -23,15 +23,9 @@ void main() {
             });
             return http.Response(
               jsonEncode({
-                'accessToken': 'test-access-token',
-                'tokenType': 'Bearer',
-                'expiresIn': 900,
-                'user': {
-                  'id': 12,
-                  'email': 'farmer@example.test',
-                  'fullName': 'Example Farmer',
-                  'phoneNumber': null,
-                },
+                'challengeId': 'login-challenge',
+                'expiresInSeconds': 300,
+                'resendAfterSeconds': 60,
               }),
               200,
               headers: {'content-type': 'application/json'},
@@ -46,12 +40,110 @@ void main() {
           ),
         );
 
+        expect(response.challengeId, 'login-challenge');
+        expect(response.expiresInSeconds, 300);
+        expect(response.resendAfterSeconds, 60);
+      },
+    );
+
+    test(
+      'verifies login OTP and parses the normal authenticated response',
+      () async {
+        final client = AuthApiClient(
+          baseUrl: 'http://api.test',
+          client: MockClient((request) async {
+            expect(request.url.path, '/api/auth/verify-otp');
+            expect(jsonDecode(request.body), {
+              'challengeId': 'login-challenge',
+              'code': '123456',
+            });
+            return http.Response(
+              jsonEncode({
+                'accessToken': 'test-access-token',
+                'tokenType': 'Bearer',
+                'expiresIn': 900,
+                'user': {
+                  'id': 12,
+                  'email': 'farmer@example.test',
+                  'fullName': 'Example Farmer',
+                  'phoneNumber': null,
+                },
+              }),
+              200,
+            );
+          }),
+        );
+
+        final response = await client.verifyLoginOtp(
+          'login-challenge',
+          '123456',
+        );
         expect(response.accessToken, 'test-access-token');
-        expect(response.tokenType, 'Bearer');
-        expect(response.expiresIn, 900);
         expect(response.user.id, 12);
-        expect(response.user.email, 'farmer@example.test');
-        expect(response.user.phoneNumber, isNull);
+      },
+    );
+
+    test(
+      'sends recovery requests and reset authorization without storing values',
+      () async {
+        final requests = <String>[];
+        final client = AuthApiClient(
+          baseUrl: 'http://api.test',
+          client: MockClient((request) async {
+            requests.add(request.url.path);
+            if (request.url.path == '/api/auth/forgot-password') {
+              expect(jsonDecode(request.body), {
+                'email': 'farmer@example.test',
+              });
+              return http.Response(
+                jsonEncode({
+                  'challengeId': 'recovery-challenge',
+                  'expiresInSeconds': 300,
+                  'resendAfterSeconds': 60,
+                }),
+                202,
+              );
+            }
+            if (request.url.path == '/api/auth/verify-password-reset-otp') {
+              expect(jsonDecode(request.body), {
+                'challengeId': 'recovery-challenge',
+                'code': '654321',
+              });
+              return http.Response(
+                jsonEncode({
+                  'challengeId': 'recovery-challenge',
+                  'resetToken': 'one-time-reset-token',
+                  'expiresInSeconds': 600,
+                }),
+                200,
+              );
+            }
+            expect(request.url.path, '/api/auth/reset-password');
+            expect(jsonDecode(request.body), {
+              'challengeId': 'recovery-challenge',
+              'resetToken': 'one-time-reset-token',
+              'newPassword': 'new-password-long',
+            });
+            return http.Response('', 204);
+          }),
+        );
+
+        final challenge = await client.forgotPassword('farmer@example.test');
+        final authorization = await client.verifyPasswordResetOtp(
+          challenge.challengeId,
+          '654321',
+        );
+        await client.resetPassword(
+          challengeId: authorization.challengeId,
+          resetToken: authorization.resetToken,
+          newPassword: 'new-password-long',
+        );
+
+        expect(requests, [
+          '/api/auth/forgot-password',
+          '/api/auth/verify-password-reset-otp',
+          '/api/auth/reset-password',
+        ]);
       },
     );
 
@@ -158,15 +250,9 @@ void main() {
         'phoneNumber': null,
       });
       final login = _clientWithResponse(201, {
-        'accessToken': 'test-access-token',
-        'tokenType': 'Bearer',
-        'expiresIn': 900,
-        'user': {
-          'id': 13,
-          'email': 'farmer@example.test',
-          'fullName': 'Example Farmer',
-          'phoneNumber': null,
-        },
+        'challengeId': 'login-challenge',
+        'expiresInSeconds': 300,
+        'resendAfterSeconds': 60,
       });
 
       await expectLater(

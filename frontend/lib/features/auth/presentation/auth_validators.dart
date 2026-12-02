@@ -32,6 +32,14 @@ class AuthValidators {
     return _passwordLengthError(input);
   }
 
+  static String? otp(String? value) {
+    final input = value ?? '';
+    if (!RegExp(r'^\d{6}$').hasMatch(input)) {
+      return 'Enter the six-digit code.';
+    }
+    return null;
+  }
+
   static String? _passwordLengthError(String input) {
     if (input.length > 72) {
       return 'Password must be no more than 72 characters.';
