@@ -10,6 +10,9 @@ class AuthenticatedHomeScreen extends StatelessWidget {
     required this.onOpenSmartCare,
     required this.onOpenSmartInsights,
     required this.onLogout,
+    this.pushNotificationStatus,
+    this.onEnablePushNotifications,
+    this.onDisablePushNotifications,
     super.key,
   });
 
@@ -19,6 +22,9 @@ class AuthenticatedHomeScreen extends StatelessWidget {
   final VoidCallback onOpenSmartCare;
   final VoidCallback onOpenSmartInsights;
   final VoidCallback onLogout;
+  final String? pushNotificationStatus;
+  final VoidCallback? onEnablePushNotifications;
+  final VoidCallback? onDisablePushNotifications;
 
   @override
   Widget build(BuildContext context) {
@@ -106,6 +112,41 @@ class AuthenticatedHomeScreen extends StatelessWidget {
                         icon: const Icon(Icons.analytics_outlined),
                         label: const Text('Farm insights and reports'),
                       ),
+                      if (pushNotificationStatus != null) ...[
+                        const SizedBox(height: 24),
+                        const Divider(),
+                        const SizedBox(height: 12),
+                        Text(
+                          'SmartResponse push alerts',
+                          style: theme.textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          pushNotificationStatus!,
+                          key: const Key('dashboard.pushNotificationStatus'),
+                        ),
+                        if (onEnablePushNotifications != null) ...[
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            key: const Key('dashboard.enablePushNotifications'),
+                            onPressed: onEnablePushNotifications,
+                            icon: const Icon(
+                              Icons.notifications_active_outlined,
+                            ),
+                            label: const Text('Enable alert notifications'),
+                          ),
+                        ],
+                        if (onDisablePushNotifications != null) ...[
+                          const SizedBox(height: 8),
+                          TextButton(
+                            key: const Key(
+                              'dashboard.disablePushNotifications',
+                            ),
+                            onPressed: onDisablePushNotifications,
+                            child: const Text('Turn off on this device'),
+                          ),
+                        ],
+                      ],
                     ],
                   ),
                 ),

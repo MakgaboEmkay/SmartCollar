@@ -29,6 +29,7 @@ import za.co.smartcollar.api.service.exception.ResourceConflictException;
 import za.co.smartcollar.api.service.exception.ResourceNotFoundException;
 import za.co.smartcollar.api.smartresponse.dto.SmartResponseAttemptResponse;
 import za.co.smartcollar.api.smartresponse.dto.SmartResponseNotificationResponse;
+import za.co.smartcollar.api.smartresponse.push.SmartResponsePushOutboxService;
 
 @Service
 public class SmartResponseNotificationService {
@@ -44,6 +45,7 @@ public class SmartResponseNotificationService {
 	private final SmartResponseNotificationAttemptRepository attemptRepository;
 	private final SmartResponseProperties properties;
 	private final EntityManager entityManager;
+	private final SmartResponsePushOutboxService pushOutboxService;
 
 	public SmartResponseNotificationService(
 			FarmAuthorizationService authorizationService,
@@ -52,7 +54,8 @@ public class SmartResponseNotificationService {
 			SmartResponseNotificationRepository notificationRepository,
 			SmartResponseNotificationAttemptRepository attemptRepository,
 			SmartResponseProperties properties,
-			EntityManager entityManager) {
+			EntityManager entityManager,
+			SmartResponsePushOutboxService pushOutboxService) {
 		this.authorizationService = authorizationService;
 		this.farmMemberRepository = farmMemberRepository;
 		this.alertRepository = alertRepository;
@@ -60,6 +63,7 @@ public class SmartResponseNotificationService {
 		this.attemptRepository = attemptRepository;
 		this.properties = properties;
 		this.entityManager = entityManager;
+		this.pushOutboxService = pushOutboxService;
 	}
 
 	@Transactional
@@ -103,7 +107,7 @@ public class SmartResponseNotificationService {
 			return;
 		}
 		String idempotencyKey = alert.getAlertId() + ":" + userId + ":" + channel.name() + ":" + step;
-		notificationRepository.save(new SmartResponseNotification(
+		SmartResponseNotification notification = notificationRepository.save(new SmartResponseNotification(
 				alert.getAlertId(),
 				alert.getFarmId(),
 				userId,
@@ -112,6 +116,9 @@ public class SmartResponseNotificationService {
 				step,
 				idempotencyKey,
 				scheduledAt));
+		if (status == SmartResponseNotificationStatus.AVAILABLE) {
+			pushOutboxService.enqueueForInAppNotification(notification);
+		}
 	}
 
 	@Transactional
@@ -121,6 +128,7 @@ public class SmartResponseNotificationService {
 		pending.stream()
 				.filter(notification -> notification.getChannel() != SmartResponseChannel.IN_APP)
 				.forEach(SmartResponseNotification::markCancelled);
+		pushOutboxService.cancelQueuedForAlert(farmId, alertId);
 	}
 
 	@Transactional(readOnly = true)
@@ -167,13 +175,18 @@ public class SmartResponseNotificationService {
 	public SmartResponseNotificationResponse markRead(Long userId, Long farmId, Long notificationId) {
 		authorizationService.requireAccess(userId, farmId);
 		SmartResponseNotification notification = notificationRepository
-				.findByNotificationIdAndFarmIdAndRecipientUserId(notificationId, farmId, userId)
+				.findByIdForUpdate(notificationId)
 				.orElseThrow(() -> new ResourceNotFoundException("Notification not found in this farm"));
+		if (!notification.getFarmId().equals(farmId)
+				|| !notification.getRecipientUserId().equals(userId)) {
+			throw new ResourceNotFoundException("Notification not found in this farm");
+		}
 		if (notification.getChannel() != SmartResponseChannel.IN_APP) {
 			throw new ResourceConflictException("Only in-app notifications can be marked as read");
 		}
 		notification.markRead(Instant.now());
 		notificationRepository.saveAndFlush(notification);
+		pushOutboxService.cancelQueuedForNotification(notificationId);
 		entityManager.refresh(notification);
 		List<SmartResponseNotificationAttempt> attempts = attemptRepository
 				.findAllByNotificationIdOrderByStartedAtAscAttemptIdAsc(notificationId);

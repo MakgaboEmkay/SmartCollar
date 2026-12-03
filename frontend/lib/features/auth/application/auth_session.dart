@@ -7,6 +7,8 @@ import '../data/auth_api_client.dart';
 import '../data/auth_models.dart';
 
 class AuthSession extends ChangeNotifier {
+  static const _logoutCleanupTimeout = Duration(seconds: 6);
+
   AuthSession(this._authGateway);
 
   final AuthGateway _authGateway;
@@ -14,6 +16,12 @@ class AuthSession extends ChangeNotifier {
   UserProfileResponse? _user;
   DateTime? _accessTokenExpiresAt;
   Timer? _accessTokenExpiryTimer;
+  Future<void> Function(int userId)? _beforeLogout;
+  Future<void>? _logoutOperation;
+
+  void setBeforeLogout(Future<void> Function(int userId)? callback) {
+    _beforeLogout = callback;
+  }
 
   UserProfileResponse? get user => _user;
   bool get isAuthenticated {
@@ -48,7 +56,7 @@ class AuthSession extends ChangeNotifier {
     );
     _accessTokenExpiryTimer = Timer(
       Duration(seconds: response.expiresIn),
-      logout,
+      () => unawaited(logout()),
     );
     notifyListeners();
     return response.user;
@@ -85,13 +93,30 @@ class AuthSession extends ChangeNotifier {
     return isAuthenticated ? _accessToken : null;
   }
 
-  void logout() {
-    _accessTokenExpiryTimer?.cancel();
-    _accessTokenExpiryTimer = null;
-    _accessToken = null;
-    _user = null;
-    _accessTokenExpiresAt = null;
-    notifyListeners();
+  Future<void> logout() {
+    return _logoutOperation ??= _performLogout();
+  }
+
+  Future<void> _performLogout() async {
+    final beforeLogout = _beforeLogout;
+    final userId = _user?.id;
+    try {
+      if (beforeLogout != null && userId != null) {
+        await beforeLogout(userId).timeout(_logoutCleanupTimeout);
+      }
+    } on TimeoutException {
+      debugPrint('Push-device revocation timed out during sign-out.');
+    } on Exception {
+      debugPrint('Push-device revocation did not complete during sign-out.');
+    } finally {
+      _accessTokenExpiryTimer?.cancel();
+      _accessTokenExpiryTimer = null;
+      _accessToken = null;
+      _user = null;
+      _accessTokenExpiresAt = null;
+      _logoutOperation = null;
+      notifyListeners();
+    }
   }
 
   @override

@@ -32,6 +32,8 @@ migrate_working_dir/
 .pub/
 /build/
 /coverage/
+/firebase.local.json
+/web/firebase-messaging-config.js
 
 # Symbolication related
 app.*.symbols
@@ -46,3 +48,5 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+/android/app/google-services.json

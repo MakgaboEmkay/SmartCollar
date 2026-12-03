@@ -30,7 +30,7 @@ class MySqlSchemaValidationIT {
 			+ "?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true";
 
 	@Test
-	void migratesFreshV1ToV13SchemaAndValidatesHibernateMappings() throws Exception {
+	void migratesFreshV1ToV14SchemaAndValidatesHibernateMappings() throws Exception {
 		assumeTrue("true".equals(System.getProperty("smartcollar.mysql-validation")));
 		String username = System.getenv("DB_USERNAME");
 		String password = System.getenv("DB_PASSWORD");
@@ -77,9 +77,10 @@ class MySqlSchemaValidationIT {
 						.defaultSchema(VALIDATION_SCHEMA)
 						.cleanDisabled(true)
 						.load();
-				assertThat(flyway.migrate().migrationsExecuted).isEqualTo(1);
+				assertThat(flyway.migrate().migrationsExecuted).isEqualTo(2);
 				flyway.validate();
 				assertV13Schema(serverConnection);
+				assertV14Schema(serverConnection);
 				assertOtpAttemptCount(schemaUrl, username, password, otpChallengeId, 5);
 
 				Map<String, Object> applicationProperties = new HashMap<>();
@@ -158,6 +159,7 @@ class MySqlSchemaValidationIT {
 				"health_record_alert_links")) {
 			assertThat(tableExists(connection, table)).as("required table %s", table).isTrue();
 		}
+
 		assertThat(columnIsNullable(connection, "simulated_gateway_health", "oldest_pending_at"))
 				.as("V11 oldest pending time is optional for older clients")
 				.isTrue();
@@ -353,6 +355,76 @@ class MySqlSchemaValidationIT {
 		assertCheckConstraint(connection, "herd_guardian_ml_assessments", "chk_hg_ml_assessment_score");
 		assertCheckConstraint(
 				connection, "herd_guardian_ml_assessments", "chk_hg_ml_assessment_probability");
+	}
+
+	private void assertV14Schema(Connection connection) throws Exception {
+		assertThat(tableExists(connection, "fcm_device_registrations")).isTrue();
+		assertThat(tableExists(connection, "smart_response_push_deliveries")).isTrue();
+		assertThat(tableExists(connection, "smart_response_push_attempts")).isTrue();
+
+		assertThat(columnDataType(connection, "fcm_device_registrations", "registration_target_ciphertext"))
+				.isEqualTo("varbinary");
+		assertThat(columnIsNullable(connection, "fcm_device_registrations", "registration_target_ciphertext"))
+				.isTrue();
+		assertThat(columnIsNullable(connection, "fcm_device_registrations", "registration_target_hash"))
+				.isTrue();
+		assertThat(columnDefault(connection, "fcm_device_registrations", "active"))
+				.isEqualTo("1");
+		assertThat(columnIsNullable(connection, "fcm_device_registrations", "active"))
+				.isFalse();
+		assertCheckConstraint(connection, "fcm_device_registrations", "chk_fcm_device_platform");
+		assertCheckConstraint(connection, "fcm_device_registrations", "chk_fcm_device_active_time");
+		assertCheckConstraint(
+				connection, "fcm_device_registrations", "chk_fcm_device_registration_target_state");
+
+		assertThat(columnDataType(connection, "smart_response_push_deliveries", "status"))
+				.isEqualTo("varchar");
+		assertThat(columnIsNullable(connection, "smart_response_push_deliveries", "status"))
+				.isFalse();
+		assertThat(columnDefault(connection, "smart_response_push_deliveries", "attempt_count"))
+				.isEqualTo("0");
+		assertCheckConstraint(
+				connection, "smart_response_push_deliveries", "chk_sr_push_delivery_status");
+		assertCheckConstraint(
+				connection, "smart_response_push_deliveries", "chk_sr_push_submission_time");
+		assertCheckConstraint(
+				connection, "smart_response_push_deliveries", "chk_sr_push_receipt_time");
+		assertCheckConstraint(
+				connection, "smart_response_push_deliveries", "chk_sr_push_open_time");
+		assertCheckConstraint(
+				connection, "smart_response_push_attempts", "chk_sr_push_attempt_outcome");
+
+		assertIndex(
+				connection, "fcm_device_registrations", "uq_fcm_device_user_installation",
+				true, "user_id", "installation_id");
+		assertIndex(
+				connection, "fcm_device_registrations", "uq_fcm_device_target_hash",
+				true, "registration_target_hash");
+		assertIndex(
+				connection, "smart_response_push_deliveries", "uq_sr_push_notification_device",
+				true, "notification_id", "device_id");
+		assertIndex(
+				connection, "smart_response_push_deliveries", "uq_sr_push_idempotency",
+				true, "idempotency_key");
+		assertIndex(
+				connection, "smart_response_push_deliveries", "idx_sr_push_delivery_due",
+				false, "status", "next_attempt_at", "push_delivery_id");
+		assertIndex(
+				connection, "smart_response_push_attempts", "uq_sr_push_attempt_number",
+				true, "push_delivery_id", "attempt_number");
+
+		assertForeignKey(
+				connection, "fcm_device_registrations", "fk_fcm_device_user",
+				"user_id:users.id:CASCADE");
+		assertForeignKey(
+				connection, "smart_response_push_deliveries", "fk_sr_push_delivery_notification",
+				"notification_id:smart_response_notifications.notification_id:CASCADE");
+		assertForeignKey(
+				connection, "smart_response_push_deliveries", "fk_sr_push_delivery_device",
+				"device_id:fcm_device_registrations.device_id:RESTRICT");
+		assertForeignKey(
+				connection, "smart_response_push_attempts", "fk_sr_push_attempt_delivery",
+				"push_delivery_id:smart_response_push_deliveries.push_delivery_id:CASCADE");
 	}
 
 	private boolean tableExists(Connection connection, String tableName) throws Exception {

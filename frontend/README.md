@@ -9,7 +9,8 @@ Start the backend with CORS allowing `http://127.0.0.1:7357`, then run from
 this directory:
 
 ```powershell
-flutter run -d edge --web-hostname 127.0.0.1 --web-port 7357 --dart-define=SMARTCOLLAR_API_BASE_URL=http://localhost:8080
+dart run tool/generate_firebase_web_config.dart
+flutter run -d edge --web-hostname 127.0.0.1 --web-port 7357 --dart-define-from-file=firebase.local.json --dart-define=SMARTCOLLAR_API_BASE_URL=http://localhost:8080
 ```
 
 The backend API URL is centralized in `lib/core/config/app_config.dart`.
@@ -20,6 +21,42 @@ For an Android emulator, the host computer is usually reached at
 unencrypted HTTP, so use HTTPS or a deliberately configured debug-only
 cleartext policy when testing against a local HTTP backend. Do not enable
 cleartext traffic globally for release builds.
+
+## Android Firebase development and debug builds
+
+From this directory, run or build Android with the local Firebase Dart defines
+in `firebase.local.json`. It contains local client settings for the registered
+platforms and is excluded from Git:
+
+```powershell
+flutter run -d <android-device> --dart-define-from-file=firebase.local.json
+flutter build apk --debug --dart-define-from-file=firebase.local.json
+```
+
+Keep `firebase.local.json` local. Do not add the Google Services Gradle plugin;
+the app initializes Firebase from `FirebaseOptions` at runtime.
+
+## Web Firebase development and release builds
+
+From this directory, generate the ignored service-worker configuration before
+each Web run or build. The generator reads `firebase.local.json`, validates the
+required Web settings, and writes `web/firebase-messaging-config.js`. That file
+is loaded by both `index.html` and `firebase-messaging-sw.js`; it is copied into
+the Web output and is not committed.
+
+Use the Microsoft Edge commands above for local development.
+
+For a production build:
+
+```powershell
+dart run tool/generate_firebase_web_config.dart
+flutter build web --release --dart-define-from-file=firebase.local.json
+```
+
+The generated Firebase client settings are included in browser-delivered
+assets; keep server credentials out of the config. Web push requires a
+registered Firebase Web app, its VAPID key, notification permission, and
+HTTPS in deployment (localhost is suitable for local development).
 
 ## Authentication flow
 
@@ -40,6 +77,60 @@ end when the app is reloaded; Android app restarts also require signing in
 again. Access tokens are stateless and remain valid until their configured
 expiration, including after a password reset; the current backend has no
 refresh-token or access-token revocation mechanism.
+
+## SmartResponse push notifications
+
+Push delivery is an opt-in extension of the existing in-app SmartResponse
+alerts. The backend sends generic alert text and identifiers only; the app
+loads alert details through the authenticated API. Firebase API acceptance is
+recorded as `SUBMITTED`, not as handset delivery. `RECEIVED` and `OPENED`
+statuses are client-reported observations and are not proof that a person saw
+or acted on an alert. FCM installation IDs (FIDs) are registered with the
+backend, encrypted at rest, and never written to application logs.
+Logout waits briefly for backend device deactivation before clearing the local
+session. If the request fails, only the user/device IDs are queued locally and
+retried when that same user next authenticates; the FID itself is not queued.
+
+The backend keeps push disabled unless configured. To enable registration and
+dispatch, configure these backend environment variables outside source control:
+
+- `SMARTCOLLAR_FCM_ENABLED=true`
+- `SMARTCOLLAR_FCM_REGISTRATION_TARGET_ENCRYPTION_KEY_BASE64`: Base64 encoding
+  of a randomly generated 32-byte key. Keep it stable and backed up securely;
+  changing it prevents decrypting existing registrations.
+- `SMARTCOLLAR_FCM_FIREBASE_ADMIN_ENABLED=true` to enable provider sends.
+- `SMARTCOLLAR_FCM_PROJECT_ID` for the Firebase project.
+- Firebase Admin credentials from Application Default Credentials, or set
+  `SMARTCOLLAR_FCM_CREDENTIALS_LOCATION` to a protected external service
+  account file. Never put service-account JSON in this repository or frontend.
+
+The Flutter Firebase options are public client configuration, not server
+credentials. Supply the `SMARTCOLLAR_FIREBASE_*` Dart defines documented in
+`lib/core/config/firebase_runtime_options.dart` for the platform being built.
+Push is unavailable when these options are absent.
+
+Platform setup remains deployment-specific:
+
+- **Android:** configure the Firebase Android app and notification permission.
+  The manifest opts in to FID registration. Test on a configured device; an
+  emulator may not have Google Play services.
+- **Web:** generate the service-worker configuration and build with the local
+  Dart defines as described above. Background notification taps open the app
+  with alert identifiers, which are validated through the authenticated API
+  before navigation. Do not put Admin credentials there.
+- **iOS:** configure the Firebase iOS app and bundle ID, enable Push
+  Notifications and Background Modes in the Xcode target, and upload an APNs
+  authentication key to Firebase. The client waits up to ten seconds for an
+  APNs token before registering its FID. iOS setup and delivery require Xcode
+  and Apple/Firebase credentials.
+
+No live Firebase delivery test is part of the automated test suite. Tests use
+a mocked provider. Device-level setup and actual receipt depend on the
+Firebase project, APNs configuration, VAPID key, and platform-specific
+credentials. Notification preferences are currently per-device opt-in; a
+farm-specific SmartResponse push preference and contact-consent workflow have
+not been implemented. SmartCare reminders remain separate from this alert
+delivery path.
 
 ## Backend email configuration
 

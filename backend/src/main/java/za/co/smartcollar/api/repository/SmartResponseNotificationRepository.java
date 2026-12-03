@@ -30,6 +30,16 @@ public interface SmartResponseNotificationRepository
 	Optional<SmartResponseNotification> findByNotificationIdAndFarmIdAndRecipientUserId(
 			Long notificationId, Long farmId, Long recipientUserId);
 
+	Optional<SmartResponseNotification> findByNotificationIdAndRecipientUserId(
+			Long notificationId, Long recipientUserId);
+
+	List<SmartResponseNotification> findAllByRecipientUserIdAndChannelAndStatusAndReadAtIsNull(
+			Long recipientUserId,
+			SmartResponseChannel channel,
+			SmartResponseNotificationStatus status);
+
+	List<SmartResponseNotification> findAllByAlertIdAndFarmId(Long alertId, Long farmId);
+
 	List<SmartResponseNotification> findAllByAlertIdAndFarmIdAndStatusIn(
 			Long alertId, Long farmId, Collection<SmartResponseNotificationStatus> statuses);
 

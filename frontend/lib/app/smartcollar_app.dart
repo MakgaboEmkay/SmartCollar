@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
@@ -9,6 +12,7 @@ import '../features/monitoring/data/monitoring_api_client.dart';
 import '../features/monitoring/presentation/monitoring_dashboard_screen.dart';
 import '../features/herd_guardian/application/herd_guardian_controller.dart';
 import '../features/herd_guardian/data/herd_guardian_api_client.dart';
+import '../features/herd_guardian/presentation/herd_guardian_panel.dart';
 import '../features/smartcare/application/smartcare_controller.dart';
 import '../features/smartcare/data/smartcare_api_client.dart';
 import '../features/smartcare/presentation/smartcare_animal_screen.dart';
@@ -23,6 +27,9 @@ import '../features/auth/presentation/login_screen.dart';
 import '../features/auth/presentation/registration_screen.dart';
 import '../features/auth/presentation/authenticated_home_screen.dart';
 import '../features/home/presentation/home_screen.dart';
+import '../features/notifications/application/push_notification_manager.dart';
+import '../features/notifications/data/fcm_device_api_client.dart';
+import '../features/notifications/data/push_messaging_gateway.dart';
 
 class SmartCollarApp extends StatefulWidget {
   const SmartCollarApp({
@@ -30,6 +37,7 @@ class SmartCollarApp extends StatefulWidget {
     this.farmHttpClient,
     this.monitoringHttpClient,
     this.smartCareHttpClient,
+    this.pushMessaging,
     super.key,
   });
 
@@ -37,6 +45,7 @@ class SmartCollarApp extends StatefulWidget {
   final http.Client? farmHttpClient;
   final http.Client? monitoringHttpClient;
   final http.Client? smartCareHttpClient;
+  final PushMessagingGateway? pushMessaging;
 
   @override
   State<SmartCollarApp> createState() => _SmartCollarAppState();
@@ -59,10 +68,13 @@ class _SmartCollarAppState extends State<SmartCollarApp> {
   late final SmartInsightsApiClient _smartInsightsApiClient;
   late final SmartInsightsController _smartInsightsController;
   late final AuthSession _session;
+  late final PushNotificationManager? _pushNotificationManager;
   late final bool _ownsApiClient;
   late final bool _ownsFarmApiClient;
   late final GlobalKey<NavigatorState> _navigatorKey;
   late final RouteObserver<ModalRoute<dynamic>> _routeObserver;
+  late final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey;
+  PushAlertReference? _pendingPushAlert;
   bool _wasAuthenticated = false;
 
   @override
@@ -73,6 +85,7 @@ class _SmartCollarAppState extends State<SmartCollarApp> {
         widget.authApiClient ?? AuthApiClient(client: http.Client());
     _session = AuthSession(_authApiClient);
     _navigatorKey = GlobalKey<NavigatorState>();
+    _scaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
     _routeObserver = RouteObserver<ModalRoute<dynamic>>();
     _ownsFarmApiClient = widget.farmHttpClient == null;
     _farmApiClient = FarmApiClient(
@@ -128,20 +141,164 @@ class _SmartCollarAppState extends State<SmartCollarApp> {
           _monitoringController.selectedFarm?.id ??
           _smartCareDashboardController.selectedFarm?.id,
     );
+    final pushMessaging = widget.pushMessaging;
+    final pushPlatform = _pushPlatform;
+    _pushNotificationManager = pushMessaging == null || pushPlatform == null
+        ? null
+        : PushNotificationManager(
+            messaging: pushMessaging,
+            apiClient: FcmDeviceApiClient(
+              accessTokenProvider: _session.accessTokenProvider,
+            ),
+            installationStorage: SharedPreferencesPushInstallationStorage(),
+            platform: pushPlatform,
+          );
+    final pushNotificationManager = _pushNotificationManager;
+    if (pushNotificationManager != null) {
+      _session.setBeforeLogout(
+        (userId) => pushNotificationManager.deactivateForLogout(userId: userId),
+      );
+      pushNotificationManager.addListener(_handlePushStateChange);
+      unawaited(
+        pushNotificationManager.initialize(
+          onForegroundMessage: _handleForegroundPush,
+          onAlertOpened: _handlePushAlertOpened,
+        ),
+      );
+    }
     _session.addListener(_handleSessionChange);
+  }
+
+  String? get _pushPlatform {
+    if (kIsWeb) {
+      return 'WEB';
+    }
+    return switch (defaultTargetPlatform) {
+      TargetPlatform.android => 'ANDROID',
+      TargetPlatform.iOS => 'IOS',
+      _ => null,
+    };
   }
 
   void _handleSessionChange() {
     final isAuthenticated = _session.isAuthenticated;
     if (_wasAuthenticated && !isAuthenticated) {
       _navigatorKey.currentState?.popUntil((route) => route.isFirst);
+    } else if (!_wasAuthenticated && isAuthenticated) {
+      unawaited(_resumePushNotifications());
     }
     _wasAuthenticated = isAuthenticated;
+  }
+
+  Future<void> _resumePushNotifications() async {
+    final userId = _session.user?.id;
+    if (userId == null) {
+      return;
+    }
+    await _pushNotificationManager?.resumeForAuthenticatedUser(userId: userId);
+    _openPendingPushAlert();
+  }
+
+  void _handlePushStateChange() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _handleForegroundPush(PushMessage message) {
+    final alert = message.alert;
+    if (alert == null) {
+      return;
+    }
+    _scaffoldMessengerKey.currentState
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('A SmartResponse alert needs your attention.'),
+          action: SnackBarAction(
+            label: 'View',
+            onPressed: () {
+              _pushNotificationManager?.reportOpened(alert);
+              _handlePushAlertOpened(alert);
+            },
+          ),
+        ),
+      );
+  }
+
+  void _handlePushAlertOpened(PushAlertReference alert) {
+    if (!_session.isAuthenticated) {
+      _pendingPushAlert = alert;
+      return;
+    }
+    unawaited(_navigateToPushAlert(alert));
+  }
+
+  void _openPendingPushAlert() {
+    final pendingAlert = _pendingPushAlert;
+    if (pendingAlert == null || !_session.isAuthenticated) {
+      return;
+    }
+    _pendingPushAlert = null;
+    unawaited(_navigateToPushAlert(pendingAlert));
+  }
+
+  Future<void> _navigateToPushAlert(PushAlertReference alert) async {
+    await _monitoringController.loadFarms();
+    if (!mounted || !_session.isAuthenticated) {
+      return;
+    }
+    await _monitoringController.selectFarm(alert.farmId);
+    if (_monitoringController.selectedFarm?.id != alert.farmId) {
+      _showPushNavigationFailure();
+      return;
+    }
+    await _herdGuardianController.loadFarm(alert.farmId);
+    if (!mounted || !_session.isAuthenticated) {
+      return;
+    }
+    _navigatorKey.currentState?.push(
+      MaterialPageRoute<void>(
+        builder: (_) => HerdGuardianAlertDetailScreen(
+          controller: _herdGuardianController,
+          alertId: alert.alertId,
+        ),
+      ),
+    );
+  }
+
+  void _showPushNavigationFailure() {
+    _scaffoldMessengerKey.currentState?.showSnackBar(
+      const SnackBar(
+        content: Text(
+          'This alert is not available in your current farm access.',
+        ),
+      ),
+    );
+  }
+
+  void _enablePushNotifications() {
+    final manager = _pushNotificationManager;
+    final userId = _session.user?.id;
+    if (manager != null && userId != null) {
+      unawaited(manager.enableForUser(userId: userId));
+    }
+  }
+
+  void _disablePushNotifications() {
+    final manager = _pushNotificationManager;
+    final userId = _session.user?.id;
+    if (manager != null && userId != null) {
+      unawaited(manager.disableForUser(userId: userId));
+    }
   }
 
   @override
   void dispose() {
     _session.removeListener(_handleSessionChange);
+    _pushNotificationManager
+      ?..removeListener(_handlePushStateChange)
+      ..dispose();
     _monitoringController.dispose();
     _herdGuardianController.dispose();
     _smartCareDashboardController.dispose();
@@ -165,19 +322,36 @@ class _SmartCollarAppState extends State<SmartCollarApp> {
 
   @override
   Widget build(BuildContext context) {
+    final pushManager = _pushNotificationManager;
+    final appListenable = pushManager == null
+        ? _session
+        : Listenable.merge([_session, pushManager]);
     return MaterialApp(
       navigatorKey: _navigatorKey,
+      scaffoldMessengerKey: _scaffoldMessengerKey,
       navigatorObservers: [_routeObserver],
       title: 'SmartCollar',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       home: AnimatedBuilder(
-        animation: _session,
+        animation: appListenable,
         builder: (context, _) {
           if (_session.isAuthenticated) {
             return AuthenticatedHomeScreen(
               user: _session.user!,
-              onLogout: _session.logout,
+              onLogout: () => unawaited(_session.logout()),
+              pushNotificationStatus:
+                  pushManager?.statusMessage ??
+                  'Push notifications are not configured for this app build.',
+              onEnablePushNotifications:
+                  pushManager == null ||
+                      pushManager.state == PushRegistrationState.enabled
+                  ? null
+                  : _enablePushNotifications,
+              onDisablePushNotifications:
+                  pushManager?.state == PushRegistrationState.enabled
+                  ? _disablePushNotifications
+                  : null,
               onManageFarms: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => FarmListScreen(controller: _farmController),
