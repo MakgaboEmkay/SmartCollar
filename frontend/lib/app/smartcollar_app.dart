@@ -9,6 +9,13 @@ import '../features/monitoring/data/monitoring_api_client.dart';
 import '../features/monitoring/presentation/monitoring_dashboard_screen.dart';
 import '../features/herd_guardian/application/herd_guardian_controller.dart';
 import '../features/herd_guardian/data/herd_guardian_api_client.dart';
+import '../features/smartcare/application/smartcare_controller.dart';
+import '../features/smartcare/data/smartcare_api_client.dart';
+import '../features/smartcare/presentation/smartcare_animal_screen.dart';
+import '../features/smartcare/presentation/smartcare_dashboard_screen.dart';
+import '../features/smart_insights/application/smart_insights_controller.dart';
+import '../features/smart_insights/data/smart_insights_api_client.dart';
+import '../features/smart_insights/presentation/smart_insights_dashboard_screen.dart';
 import '../core/theme/app_theme.dart';
 import '../features/auth/application/auth_session.dart';
 import '../features/auth/data/auth_api_client.dart';
@@ -22,12 +29,14 @@ class SmartCollarApp extends StatefulWidget {
     this.authApiClient,
     this.farmHttpClient,
     this.monitoringHttpClient,
+    this.smartCareHttpClient,
     super.key,
   });
 
   final AuthApiClient? authApiClient;
   final http.Client? farmHttpClient;
   final http.Client? monitoringHttpClient;
+  final http.Client? smartCareHttpClient;
 
   @override
   State<SmartCollarApp> createState() => _SmartCollarAppState();
@@ -43,6 +52,12 @@ class _SmartCollarAppState extends State<SmartCollarApp> {
   late final MonitoringController _monitoringController;
   late final HerdGuardianApiClient _herdGuardianApiClient;
   late final HerdGuardianController _herdGuardianController;
+  late final http.Client _smartCareHttpClient;
+  late final bool _ownsSmartCareHttpClient;
+  late final SmartCareApiClient _smartCareApiClient;
+  late final SmartCareDashboardController _smartCareDashboardController;
+  late final SmartInsightsApiClient _smartInsightsApiClient;
+  late final SmartInsightsController _smartInsightsController;
   late final AuthSession _session;
   late final bool _ownsApiClient;
   late final bool _ownsFarmApiClient;
@@ -87,6 +102,32 @@ class _SmartCollarAppState extends State<SmartCollarApp> {
       _farmApiClient,
       () => _session.user?.id ?? 0,
     );
+    _ownsSmartCareHttpClient = widget.smartCareHttpClient == null;
+    _smartCareHttpClient = widget.smartCareHttpClient ?? http.Client();
+    _smartCareApiClient = SmartCareApiClient(
+      accessTokenProvider: _session.accessTokenProvider,
+      client: _smartCareHttpClient,
+      onUnauthorized: _session.logout,
+    );
+    _smartCareDashboardController = SmartCareDashboardController(
+      farmApiClient: _farmApiClient,
+      monitoringApiClient: _monitoringApiClient,
+      smartCareApiClient: _smartCareApiClient,
+      herdGuardianApiClient: _herdGuardianApiClient,
+      currentUserId: () => _session.user?.id ?? 0,
+    );
+    _smartInsightsApiClient = SmartInsightsApiClient(
+      accessTokenProvider: _session.accessTokenProvider,
+      client: _monitoringHttpClient,
+      onUnauthorized: _session.logout,
+    );
+    _smartInsightsController = SmartInsightsController(
+      farmClient: _farmApiClient,
+      insightsClient: _smartInsightsApiClient,
+      farmPreference: () =>
+          _monitoringController.selectedFarm?.id ??
+          _smartCareDashboardController.selectedFarm?.id,
+    );
     _session.addListener(_handleSessionChange);
   }
 
@@ -103,6 +144,8 @@ class _SmartCollarAppState extends State<SmartCollarApp> {
     _session.removeListener(_handleSessionChange);
     _monitoringController.dispose();
     _herdGuardianController.dispose();
+    _smartCareDashboardController.dispose();
+    _smartInsightsController.dispose();
     _farmController.dispose();
     _session.dispose();
     if (_ownsApiClient) {
@@ -113,6 +156,9 @@ class _SmartCollarAppState extends State<SmartCollarApp> {
     }
     if (_ownsMonitoringHttpClient) {
       _monitoringHttpClient.close();
+    }
+    if (_ownsSmartCareHttpClient) {
+      _smartCareHttpClient.close();
     }
     super.dispose();
   }
@@ -143,6 +189,40 @@ class _SmartCollarAppState extends State<SmartCollarApp> {
                     controller: _monitoringController,
                     routeObserver: _routeObserver,
                     herdGuardianController: _herdGuardianController,
+                    onOpenSmartCareAnimal: (animal) {
+                      final farmId = _monitoringController.selectedFarm?.id;
+                      if (farmId == null) {
+                        return;
+                      }
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => SmartCareAnimalScreen(
+                            farmId: farmId,
+                            animal: animal,
+                            farmApiClient: _farmApiClient,
+                            apiClient: _smartCareApiClient,
+                            herdGuardianApiClient: _herdGuardianApiClient,
+                            currentUserId: () => _session.user?.id ?? 0,
+                            onDataChanged:
+                                _smartCareDashboardController.refresh,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              onOpenSmartCare: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => SmartCareDashboardScreen(
+                    controller: _smartCareDashboardController,
+                  ),
+                ),
+              ),
+              onOpenSmartInsights: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => SmartInsightsDashboardScreen(
+                    controller: _smartInsightsController,
                   ),
                 ),
               ),

@@ -22,10 +22,12 @@ import za.co.smartcollar.api.entity.Animal;
 import za.co.smartcollar.api.entity.Collar;
 import za.co.smartcollar.api.entity.CollarAnimalAssignment;
 import za.co.smartcollar.api.entity.Farm;
+import za.co.smartcollar.api.entity.FarmMember;
 import za.co.smartcollar.api.entity.User;
 import za.co.smartcollar.api.repository.AnimalRepository;
 import za.co.smartcollar.api.repository.CollarAnimalAssignmentRepository;
 import za.co.smartcollar.api.repository.CollarRepository;
+import za.co.smartcollar.api.repository.FarmMemberRepository;
 import za.co.smartcollar.api.security.JwtTokenService;
 import za.co.smartcollar.api.service.CollarService;
 import za.co.smartcollar.api.service.FarmService;
@@ -55,6 +57,9 @@ class TelemetryIngestionIntegrationTest {
 
 	@Autowired
 	private CollarRepository collarRepository;
+
+	@Autowired
+	private FarmMemberRepository farmMemberRepository;
 
 	@Autowired
 	private CollarAnimalAssignmentRepository assignmentRepository;
@@ -254,17 +259,25 @@ class TelemetryIngestionIntegrationTest {
 		String deviceHealthPath = "/api/device/v1/simulator/health";
 		String farmHealthPath = "/api/farms/" + simulator.farm().getId()
 				+ "/collars/" + simulator.collar().getId() + "/simulator/health";
+		String oldestPendingAt = Instant.now().minusSeconds(10)
+				.truncatedTo(java.time.temporal.ChronoUnit.MICROS).toString();
+		String lastSuccessfulSyncAt = Instant.now().minusSeconds(30)
+				.truncatedTo(java.time.temporal.ChronoUnit.MICROS).toString();
 
 		mockMvc.perform(post(deviceHealthPath)
 						.header("Authorization", DEVICE_AUTH_SCHEME + simulator.credential())
 						.contentType(MediaType.APPLICATION_JSON)
-						.content("{\"queuedTelemetryCount\":4,\"rejectedTelemetryCount\":1}"))
+						.content("{\"queuedTelemetryCount\":4,\"rejectedTelemetryCount\":1,"
+								+ "\"oldestPendingAt\":\"" + oldestPendingAt + "\","
+								+ "\"lastSuccessfulSyncAt\":\"" + lastSuccessfulSyncAt + "\"}"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.collarId").value(simulator.collar().getId()))
 				.andExpect(jsonPath("$.farmId").value(simulator.farm().getId()))
 				.andExpect(jsonPath("$.gatewayMode").value("UNITY_SIMULATED"))
 				.andExpect(jsonPath("$.queuedTelemetryCount").value(4))
 				.andExpect(jsonPath("$.rejectedTelemetryCount").value(1))
+				.andExpect(jsonPath("$.oldestPendingAt").value(oldestPendingAt))
+				.andExpect(jsonPath("$.lastSuccessfulSyncAt").value(lastSuccessfulSyncAt))
 				.andExpect(jsonPath("$.lastReportedAt").isNotEmpty());
 
 		mockMvc.perform(get(farmHealthPath)
@@ -272,7 +285,9 @@ class TelemetryIngestionIntegrationTest {
 								+ jwtTokenService.issueAccessToken(simulator.user()).value()))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.gatewayMode").value("UNITY_SIMULATED"))
-				.andExpect(jsonPath("$.queuedTelemetryCount").value(4));
+				.andExpect(jsonPath("$.queuedTelemetryCount").value(4))
+				.andExpect(jsonPath("$.oldestPendingAt").value(oldestPendingAt))
+				.andExpect(jsonPath("$.lastSuccessfulSyncAt").value(lastSuccessfulSyncAt));
 
 		mockMvc.perform(get(farmHealthPath)
 						.header("Authorization", "Bearer "
@@ -289,6 +304,18 @@ class TelemetryIngestionIntegrationTest {
 						.contentType(MediaType.APPLICATION_JSON)
 						.content("{\"queuedTelemetryCount\":1}"))
 				.andExpect(status().isBadRequest());
+		mockMvc.perform(post(deviceHealthPath)
+						.header("Authorization", DEVICE_AUTH_SCHEME + simulator.credential())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"queuedTelemetryCount\":0,\"rejectedTelemetryCount\":0,"
+								+ "\"oldestPendingAt\":\"2026-03-04T03:04:05Z\"}"))
+				.andExpect(status().isBadRequest());
+		mockMvc.perform(post(deviceHealthPath)
+						.header("Authorization", DEVICE_AUTH_SCHEME + simulator.credential())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"queuedTelemetryCount\":0,\"rejectedTelemetryCount\":0,"
+								+ "\"lastSuccessfulSyncAt\":\"9999-12-31T23:59:59Z\"}"))
+				.andExpect(status().isBadRequest());
 
 		Fixture physical = createFixture("PHYSICAL", false);
 		mockMvc.perform(post(deviceHealthPath)
@@ -296,6 +323,223 @@ class TelemetryIngestionIntegrationTest {
 						.contentType(MediaType.APPLICATION_JSON)
 						.content("{\"queuedTelemetryCount\":0,\"rejectedTelemetryCount\":0}"))
 				.andExpect(status().isConflict());
+	}
+
+	@Test
+	void registeredSoftwareGatewayIsMultiCollarFarmScopedAndRetriesRejectedEventsSafely()
+			throws Exception {
+		Fixture first = createFixture("SIMULATED", false);
+		Collar secondCollar = collarService.createCollar(
+				first.user().getId(),
+				first.farm().getId(),
+				null,
+				"SIMULATED",
+				"second-" + UUID.randomUUID(),
+				"Second simulated collar");
+		DeviceCredentialProvisionResponse secondCredential = credentialService.provision(
+				first.user().getId(), first.farm().getId(), secondCollar.getId(), null, null);
+		Collar unassignedCollar = collarService.createCollar(
+				first.user().getId(),
+				first.farm().getId(),
+				null,
+				"SIMULATED",
+				"unassigned-" + UUID.randomUUID(),
+				"Unassigned simulated collar");
+		DeviceCredentialProvisionResponse unassignedCredential = credentialService.provision(
+				first.user().getId(), first.farm().getId(), unassignedCollar.getId(), null, null);
+
+		ResultActions registration = mockMvc.perform(post(
+						"/api/farms/{farmId}/simulated-gateways", first.farm().getId())
+						.header("Authorization", "Bearer "
+								+ jwtTokenService.issueAccessToken(first.user()).value())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"name\":\"Unity offline gateway\",\"collarIds\":["
+								+ first.collar().getId() + "," + secondCollar.getId() + "]}"))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.gatewayMode").value("SOFTWARE_SIMULATED"))
+				.andExpect(jsonPath("$.collarIds.length()").value(2));
+		String gatewayId = extractJsonString(
+				registration.andReturn().getResponse().getContentAsString(), "gatewayId");
+
+		String rejectedEventUuid = UUID.randomUUID().toString();
+		Instant oldestPendingAt = Instant.now().minusSeconds(90)
+				.truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+		String firstHealth = "{\"queuedTelemetryCount\":2,\"rejectedTelemetryCount\":1,"
+				+ "\"oldestPendingAt\":\"" + oldestPendingAt + "\","
+				+ "\"lastSuccessfulSyncAt\":\"" + Instant.now().minusSeconds(120) + "\","
+				+ "\"gatewayId\":\"" + gatewayId + "\",\"localEventCount\":2,"
+				+ "\"synchronizationFailureCount\":1,\"rejectedReadings\":[{"
+				+ "\"eventUuid\":\"" + rejectedEventUuid + "\","
+				+ "\"reasonCode\":\"BACKEND_REJECTED\"}],"
+				+ "\"rejectedReadingsComplete\":true}";
+		mockMvc.perform(post("/api/device/v1/simulator/health")
+						.header("Authorization", DEVICE_AUTH_SCHEME + first.credential())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(firstHealth))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.gatewayId").value(gatewayId))
+				.andExpect(jsonPath("$.gatewayType").value("SOFTWARE_SIMULATED"));
+
+		mockMvc.perform(post("/api/device/v1/simulator/health")
+						.header("Authorization", DEVICE_AUTH_SCHEME + secondCredential.credential())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"queuedTelemetryCount\":3,\"rejectedTelemetryCount\":0,"
+								+ "\"gatewayId\":\"" + gatewayId + "\",\"localEventCount\":1,"
+								+ "\"synchronizationFailureCount\":2}"))
+				.andExpect(status().isOk());
+
+		String healthPath = "/api/farms/" + first.farm().getId()
+				+ "/collars/" + first.collar().getId() + "/simulator/health";
+		mockMvc.perform(get(healthPath)
+						.header("Authorization", "Bearer "
+								+ jwtTokenService.issueAccessToken(first.user()).value()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.connectivityState").value("CONNECTED"))
+				.andExpect(jsonPath("$.connectedCollarCount").value(2))
+				.andExpect(jsonPath("$.gatewayPendingTelemetryCount").value(5))
+				.andExpect(jsonPath("$.gatewayRejectedTelemetryCount").value(1))
+				.andExpect(jsonPath("$.gatewayLocalEventCount").value(3))
+				.andExpect(jsonPath("$.synchronizationFailureCount").value(3))
+				.andExpect(jsonPath("$.canRetryRejectedReadings").value(true))
+				.andExpect(jsonPath("$.rejectedReadings[0].eventUuid").value(rejectedEventUuid));
+
+		String eventUuid = UUID.randomUUID().toString();
+		Instant occurredAt = Instant.now().minusSeconds(180)
+				.truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+		String eventBatch = "{\"gatewayId\":\"" + gatewayId + "\",\"events\":[{"
+				+ "\"eventUuid\":\"" + eventUuid + "\",\"occurredAt\":\"" + occurredAt + "\","
+				+ "\"eventType\":\"SIMULATOR_TEST_ONLY\"}]}";
+		mockMvc.perform(post("/api/device/v1/simulator/local-events")
+						.header("Authorization", DEVICE_AUTH_SCHEME + first.credential())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(eventBatch))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.acceptedCount").value(1))
+				.andExpect(jsonPath("$.results[0].source").value("SIMULATOR_LOCAL"))
+				.andExpect(jsonPath("$.results[0].classification").value("TEST_ONLY"));
+		mockMvc.perform(post("/api/device/v1/simulator/local-events")
+						.header("Authorization", DEVICE_AUTH_SCHEME + first.credential())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(eventBatch))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.duplicateCount").value(1))
+				.andExpect(jsonPath("$.results[0].status").value("DUPLICATE"));
+		assertThat(jdbcTemplate.queryForObject(
+				"SELECT occurred_at FROM simulated_gateway_local_events WHERE event_uuid = ?",
+				java.sql.Timestamp.class,
+				eventUuid).toInstant()).isEqualTo(occurredAt);
+
+		String retryPath = "/api/farms/" + first.farm().getId() + "/simulated-gateways/"
+				+ gatewayId + "/collars/" + first.collar().getId()
+				+ "/rejected-events/" + rejectedEventUuid + "/retry";
+		ResultActions retryResult = mockMvc.perform(post(retryPath)
+						.header("Authorization", "Bearer "
+								+ jwtTokenService.issueAccessToken(first.user()).value()))
+				.andExpect(status().isAccepted())
+				.andExpect(jsonPath("$.eventUuid").value(rejectedEventUuid))
+				.andExpect(jsonPath("$.status").value("PENDING"));
+		String commandId = extractJsonString(
+				retryResult.andReturn().getResponse().getContentAsString(), "commandId");
+		mockMvc.perform(post(retryPath)
+						.header("Authorization", "Bearer "
+								+ jwtTokenService.issueAccessToken(first.user()).value()))
+				.andExpect(status().isAccepted())
+				.andExpect(jsonPath("$.commandId").value(commandId));
+
+		User viewer = userService.createUser(
+				"gateway-viewer-" + UUID.randomUUID() + "@example.test",
+				"test-password-hash",
+				"Gateway Viewer");
+		farmMemberRepository.saveAndFlush(new FarmMember(first.farm(), viewer, "VIEWER"));
+		mockMvc.perform(post(retryPath)
+						.header("Authorization", "Bearer "
+								+ jwtTokenService.issueAccessToken(viewer).value()))
+				.andExpect(status().isForbidden());
+		mockMvc.perform(get(healthPath)
+						.header("Authorization", "Bearer "
+								+ jwtTokenService.issueAccessToken(viewer).value()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.canRetryRejectedReadings").value(false));
+
+		mockMvc.perform(post("/api/device/v1/simulator/health")
+						.header("Authorization", DEVICE_AUTH_SCHEME + first.credential())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"queuedTelemetryCount\":1,\"rejectedTelemetryCount\":0,"
+								+ "\"gatewayId\":\"" + gatewayId + "\",\"rejectedReadingsComplete\":true,"
+								+ "\"appliedRetryCommandIds\":[\"" + commandId + "\"]}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.pendingRetryCommands.length()").value(0));
+		assertThat(jdbcTemplate.queryForObject(
+				"SELECT status FROM simulated_gateway_retry_commands WHERE command_id = ?",
+				String.class,
+				commandId)).isEqualTo("APPLIED");
+		assertThat(jdbcTemplate.queryForObject(
+				"SELECT status FROM simulated_gateway_rejected_readings WHERE event_uuid = ?",
+				String.class,
+				rejectedEventUuid)).isEqualTo("RETRYING");
+
+		postBatch(first, batch(validReading(rejectedEventUuid, Instant.now().minusSeconds(30))))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.results[0].status").value("ACCEPTED"));
+		assertThat(jdbcTemplate.queryForObject(
+				"SELECT status FROM simulated_gateway_rejected_readings WHERE event_uuid = ?",
+				String.class,
+				rejectedEventUuid)).isEqualTo("RESOLVED");
+
+		String inactiveCollarEventUuid = UUID.randomUUID().toString();
+		mockMvc.perform(post("/api/device/v1/simulator/health")
+						.header("Authorization", DEVICE_AUTH_SCHEME + secondCredential.credential())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"queuedTelemetryCount\":1,\"rejectedTelemetryCount\":1,"
+								+ "\"gatewayId\":\"" + gatewayId + "\",\"rejectedReadings\":[{"
+								+ "\"eventUuid\":\"" + inactiveCollarEventUuid + "\","
+								+ "\"reasonCode\":\"BACKEND_REJECTED\"}],"
+								+ "\"rejectedReadingsComplete\":true}"))
+				.andExpect(status().isOk());
+		collarService.updateCollar(
+				first.user().getId(),
+				first.farm().getId(),
+				secondCollar.getId(),
+				null,
+				secondCollar.getCollarType(),
+				secondCollar.getDeviceIdentifier(),
+				secondCollar.getName(),
+				false);
+		mockMvc.perform(post("/api/farms/{farmId}/simulated-gateways/{gatewayId}/collars/{collarId}"
+						+ "/rejected-events/{eventUuid}/retry",
+						first.farm().getId(),
+						gatewayId,
+						secondCollar.getId(),
+						inactiveCollarEventUuid)
+						.header("Authorization", "Bearer "
+								+ jwtTokenService.issueAccessToken(first.user()).value()))
+				.andExpect(status().isConflict());
+
+		Fixture otherFarm = createFixture("SIMULATED", false);
+		mockMvc.perform(get(healthPath)
+						.header("Authorization", "Bearer "
+								+ jwtTokenService.issueAccessToken(otherFarm.user()).value()))
+				.andExpect(status().isForbidden());
+		mockMvc.perform(post("/api/device/v1/simulator/local-events")
+						.header("Authorization", DEVICE_AUTH_SCHEME + unassignedCredential.credential())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(eventBatch))
+				.andExpect(status().isConflict());
+		credentialService.revoke(
+				first.user().getId(),
+				first.farm().getId(),
+				unassignedCollar.getId(),
+				unassignedCredential.credentialId());
+		mockMvc.perform(post("/api/device/v1/simulator/local-events")
+						.header("Authorization", DEVICE_AUTH_SCHEME + unassignedCredential.credential())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(eventBatch))
+				.andExpect(status().isUnauthorized());
+		mockMvc.perform(post("/api/device/v1/simulator/local-events")
+						.header("Authorization", DEVICE_AUTH_SCHEME + "invalid.invalid")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(eventBatch))
+				.andExpect(status().isUnauthorized());
 	}
 
 	@Test
@@ -504,6 +748,16 @@ class TelemetryIngestionIntegrationTest {
 
 	private String batch(String... readings) {
 		return "{\"readings\":[" + String.join(",", readings) + "]}";
+	}
+
+	private String extractJsonString(String body, String name) {
+		String prefix = "\"" + name + "\":\"";
+		int valueStart = body.indexOf(prefix);
+		assertThat(valueStart).as("JSON response field %s", name).isGreaterThanOrEqualTo(0);
+		valueStart += prefix.length();
+		int valueEnd = body.indexOf('"', valueStart);
+		assertThat(valueEnd).as("JSON response field %s", name).isGreaterThan(valueStart);
+		return body.substring(valueStart, valueEnd);
 	}
 
 	private record Fixture(

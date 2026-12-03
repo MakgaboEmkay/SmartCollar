@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../application/monitoring_controller.dart';
+import '../data/monitoring_api_client.dart';
 import '../data/monitoring_models.dart';
 import '../../herd_guardian/application/herd_guardian_controller.dart';
 import '../../herd_guardian/presentation/herd_guardian_panel.dart';
@@ -13,12 +14,14 @@ class MonitoringDashboardScreen extends StatefulWidget {
     required this.controller,
     required this.routeObserver,
     this.herdGuardianController,
+    this.onOpenSmartCareAnimal,
     super.key,
   });
 
   final MonitoringController controller;
   final RouteObserver<ModalRoute<dynamic>> routeObserver;
   final HerdGuardianController? herdGuardianController;
+  final ValueChanged<AnimalResponse>? onOpenSmartCareAnimal;
 
   @override
   State<MonitoringDashboardScreen> createState() =>
@@ -187,6 +190,8 @@ class _MonitoringDashboardScreenState extends State<MonitoringDashboardScreen>
                               controller: widget.controller,
                               herdGuardianController:
                                   widget.herdGuardianController,
+                              onOpenSmartCareAnimal:
+                                  widget.onOpenSmartCareAnimal,
                             ),
                         ],
                       ],
@@ -244,10 +249,12 @@ class _FarmInventory extends StatelessWidget {
   const _FarmInventory({
     required this.controller,
     required this.herdGuardianController,
+    required this.onOpenSmartCareAnimal,
   });
 
   final MonitoringController controller;
   final HerdGuardianController? herdGuardianController;
+  final ValueChanged<AnimalResponse>? onOpenSmartCareAnimal;
 
   @override
   Widget build(BuildContext context) {
@@ -293,6 +300,9 @@ class _FarmInventory extends StatelessWidget {
             (animal) => _AnimalCard(
               animal: animal,
               collar: _currentCollarForAnimal(controller, animal.id),
+              onOpenSmartCare: onOpenSmartCareAnimal == null
+                  ? null
+                  : () => onOpenSmartCareAnimal!(animal),
             ),
           ),
         ],
@@ -370,10 +380,15 @@ class _CollarCard extends StatelessWidget {
 }
 
 class _AnimalCard extends StatelessWidget {
-  const _AnimalCard({required this.animal, required this.collar});
+  const _AnimalCard({
+    required this.animal,
+    required this.collar,
+    required this.onOpenSmartCare,
+  });
 
   final AnimalResponse animal;
   final CollarResponse? collar;
+  final VoidCallback? onOpenSmartCare;
 
   @override
   Widget build(BuildContext context) {
@@ -399,6 +414,14 @@ class _AnimalCard extends StatelessWidget {
           '${currentCollar == null ? 'No collar currently assigned' : 'Currently assigned to collar #${currentCollar.id}'}',
         ),
         isThreeLine: true,
+        trailing: onOpenSmartCare == null
+            ? null
+            : IconButton(
+                key: Key('monitoring.animal.smartCare.${animal.id}'),
+                tooltip: 'Open ${animal.name} health history',
+                onPressed: onOpenSmartCare,
+                icon: const Icon(Icons.health_and_safety_outlined),
+              ),
       ),
     );
   }
@@ -545,6 +568,8 @@ class _SimulatorGatewayStatusPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final health = controller.simulatorGatewayHealth;
+    final registeredGateway = health?.gatewayId != null;
+    final reportIsStale = controller.isSimulatorGatewayStatusStale;
     return Card(
       key: const Key('monitoring.simulatorGateway.panel'),
       child: Padding(
@@ -556,11 +581,19 @@ class _SimulatorGatewayStatusPanel extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    'SmartConnect simulator status',
+                    registeredGateway
+                        ? 'Software simulated gateway'
+                        : 'SmartConnect simulator status',
                     style: theme.textTheme.titleLarge,
                   ),
                 ),
-                const Chip(label: Text('UNITY SIMULATED')),
+                Chip(
+                  label: Text(
+                    registeredGateway
+                        ? 'SOFTWARE SIMULATED'
+                        : 'UNITY SIMULATED',
+                  ),
+                ),
               ],
             ),
             const Text(
@@ -596,22 +629,176 @@ class _SimulatorGatewayStatusPanel extends StatelessWidget {
                   style: TextStyle(color: theme.colorScheme.error),
                 ),
               _TelemetryValue(
+                label: 'Gateway identity',
+                value: health.gatewayName ?? health.gatewayId ?? 'Unassigned',
+                detail: health.gatewayId,
+              ),
+              _TelemetryValue(
+                label: 'Gateway connectivity',
+                value: !reportIsStale && health.connectivityState == 'CONNECTED'
+                    ? 'Connected'
+                    : 'Unknown',
+              ),
+              _TelemetryValue(
+                label: 'Connected collars',
+                value: reportIsStale
+                    ? 'Unknown'
+                    : '${health.connectedCollarCount}',
+                detail: reportIsStale
+                    ? 'Last report: ${health.connectedCollarCount}'
+                    : null,
+              ),
+              _TelemetryValue(
                 label: 'Last backend report',
-                value: _formatTimestamp(health.lastReportedAt),
+                value: health.lastReportedAt == null
+                    ? 'Not reported'
+                    : _formatTimestamp(health.lastReportedAt!),
               ),
               _TelemetryValue(
-                label: 'Telemetry retained in simulator queue',
-                value: '${health.queuedTelemetryCount}',
+                label: 'Pending telemetry',
+                value: '${health.gatewayPendingTelemetryCount}',
+                detail: 'For selected collar: ${health.queuedTelemetryCount}',
               ),
               _TelemetryValue(
-                label: 'Rejected items retained for review',
-                value: '${health.rejectedTelemetryCount}',
+                label: 'Rejected readings',
+                value: '${health.gatewayRejectedTelemetryCount}',
+                detail: 'For selected collar: ${health.rejectedTelemetryCount}',
               ),
+              _TelemetryValue(
+                label: 'Oldest queued measurement',
+                value: health.gatewayOldestPendingAt == null
+                    ? (health.gatewayPendingTelemetryCount == 0
+                          ? 'None'
+                          : 'Not reported')
+                    : _formatTimestamp(health.gatewayOldestPendingAt!),
+              ),
+              _TelemetryValue(
+                label: 'Last successful telemetry sync',
+                value: health.gatewayLastSuccessfulSyncAt == null
+                    ? 'Not reported'
+                    : _formatTimestamp(health.gatewayLastSuccessfulSyncAt!),
+              ),
+              _TelemetryValue(
+                label: 'Local test events',
+                value: '${health.gatewayLocalEventCount}',
+                detail: 'These are simulator events, not backend detections.',
+              ),
+              _TelemetryValue(
+                label: 'Synchronization failures',
+                value: '${health.synchronizationFailureCount}',
+              ),
+              if (health.rejectedReadings.isNotEmpty) ...[
+                const Divider(height: 32),
+                Text('Rejected readings', style: theme.textTheme.titleMedium),
+                for (final reading in health.rejectedReadings)
+                  _RejectedReadingTile(
+                    controller: controller,
+                    reading: reading,
+                    gatewayId: health.gatewayId,
+                    canRetry: health.canRetryRejectedReadings,
+                  ),
+              ],
             ],
           ],
         ),
       ),
     );
+  }
+}
+
+class _RejectedReadingTile extends StatelessWidget {
+  const _RejectedReadingTile({
+    required this.controller,
+    required this.reading,
+    required this.gatewayId,
+    required this.canRetry,
+  });
+
+  final MonitoringController controller;
+  final SimulatorRejectedReadingResponse reading;
+  final String? gatewayId;
+  final bool canRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final retrying = controller.isRetryingRejectedReading(reading.eventUuid);
+    final retryEligible =
+        canRetry && gatewayId != null && reading.status == 'REJECTED';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Collar ${reading.collarId} · ${reading.reasonCode}'),
+          SelectableText(
+            reading.eventUuid,
+            key: Key('monitoring.rejected.${reading.eventUuid}'),
+            style: theme.textTheme.bodySmall,
+          ),
+          Text('Status: ${reading.status}'),
+          if (reading.status == 'RETRY_REQUESTED')
+            const Text(
+              'Retry requested; waiting for the simulator to check in.',
+            ),
+          if (retryEligible)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                key: Key('monitoring.retry.${reading.eventUuid}'),
+                onPressed: retrying ? null : () => _requestRetry(context),
+                icon: retrying
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh),
+                label: const Text('Request retry'),
+              ),
+            ),
+          const Divider(),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _requestRetry(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Request reading retry?'),
+        content: const Text(
+          'The software simulated gateway will retry this stored reading when it next checks in.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Request retry'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) {
+      return;
+    }
+
+    try {
+      await controller.retryRejectedReading(
+        gatewayId: gatewayId!,
+        collarId: reading.collarId,
+        eventUuid: reading.eventUuid,
+      );
+    } on MonitoringApiException catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    }
   }
 }
 

@@ -17,6 +17,8 @@ public interface CollarRepository extends JpaRepository<Collar, Long> {
 
 	List<Collar> findAllByFarm_Id(Long farmId);
 
+	List<Collar> findAllByFarm_IdAndIdIn(Long farmId, List<Long> collarIds);
+
 	Page<Collar> findAllByFarm_Id(Long farmId, Pageable pageable);
 
 	Optional<Collar> findByIdAndFarm_Id(Long id, Long farmId);

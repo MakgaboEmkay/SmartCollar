@@ -201,9 +201,24 @@ namespace SmartCollar
     }
 
     [Serializable]
+    public sealed class TelemetryLocalEventEntry
+    {
+        public string eventUuid;
+        public string occurredAtUtc;
+        public string eventType;
+        public string backendSyncStatus;
+        public string responseStatus;
+    }
+
+    [Serializable]
     public sealed class TelemetryQueueFile
     {
         public List<TelemetryQueueEntry> readings = new List<TelemetryQueueEntry>();
+        public List<TelemetryLocalEventEntry> localEvents = new List<TelemetryLocalEventEntry>();
+        public List<string> appliedRetryCommandIds = new List<string>();
+        public string lastSuccessfulSyncAtUtc;
+        public long revision;
+        public int synchronizationFailureCount;
     }
 
     [Serializable]
@@ -223,6 +238,71 @@ namespace SmartCollar
         public string reason;
         public long readingId;
         public string receivedAt;
+    }
+
+    [Serializable]
+    public sealed class SimulatorRejectedReadingReportPayload
+    {
+        public string eventUuid;
+        public string reasonCode;
+    }
+
+    [Serializable]
+    public sealed class SimulatorRetryCommandPayload
+    {
+        public string commandId;
+        public string eventUuid;
+        public string status;
+        public string requestedAt;
+    }
+
+    [Serializable]
+    public sealed class SimulatorGatewayHealthResponsePayload
+    {
+        public SimulatorRetryCommandPayload[] pendingRetryCommands;
+    }
+
+    [Serializable]
+    public sealed class SimulatorHealthRequestPayload
+    {
+        public int queuedTelemetryCount;
+        public int rejectedTelemetryCount;
+        public string oldestPendingAt;
+        public string lastSuccessfulSyncAt;
+        public string gatewayId;
+        public int localEventCount;
+        public int synchronizationFailureCount;
+        public SimulatorRejectedReadingReportPayload[] rejectedReadings;
+        public bool rejectedReadingsComplete;
+        public string[] appliedRetryCommandIds;
+    }
+
+    [Serializable]
+    public sealed class SimulatorLocalEventBatchPayload
+    {
+        public string gatewayId;
+        public SimulatorLocalEventPayload[] events;
+    }
+
+    [Serializable]
+    public sealed class SimulatorLocalEventPayload
+    {
+        public string eventUuid;
+        public string occurredAt;
+        public string eventType;
+    }
+
+    [Serializable]
+    public sealed class SimulatorLocalEventBatchResponsePayload
+    {
+        public SimulatorLocalEventResultPayload[] results;
+    }
+
+    [Serializable]
+    public sealed class SimulatorLocalEventResultPayload
+    {
+        public string eventUuid;
+        public string status;
     }
 
     public sealed class TelemetryHttpResponse

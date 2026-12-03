@@ -8,14 +8,18 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 
@@ -26,7 +30,7 @@ class MySqlSchemaValidationIT {
 			+ "?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true";
 
 	@Test
-	void migratesFreshV1ToV9SchemaAndValidatesHibernateMappings() throws Exception {
+	void migratesFreshV1ToV13SchemaAndValidatesHibernateMappings() throws Exception {
 		assumeTrue("true".equals(System.getProperty("smartcollar.mysql-validation")));
 		String username = System.getenv("DB_USERNAME");
 		String password = System.getenv("DB_PASSWORD");
@@ -55,6 +59,17 @@ class MySqlSchemaValidationIT {
 				String schemaUrl = SERVER_URL.replace(
 						"jdbc:mysql://localhost:3306/",
 						"jdbc:mysql://localhost:3306/" + VALIDATION_SCHEMA);
+				Flyway flywayToV12 = Flyway.configure()
+						.dataSource(schemaUrl, username, password)
+						.locations("classpath:db/migration")
+						.schemas(VALIDATION_SCHEMA)
+						.defaultSchema(VALIDATION_SCHEMA)
+						.cleanDisabled(true)
+						.target(MigrationVersion.fromVersion("12"))
+						.load();
+				assertThat(flywayToV12.migrate().migrationsExecuted).isEqualTo(12);
+
+				String otpChallengeId = seedOtpChallengeAtAttemptLimit(schemaUrl, username, password);
 				Flyway flyway = Flyway.configure()
 						.dataSource(schemaUrl, username, password)
 						.locations("classpath:db/migration")
@@ -62,9 +77,10 @@ class MySqlSchemaValidationIT {
 						.defaultSchema(VALIDATION_SCHEMA)
 						.cleanDisabled(true)
 						.load();
-				assertThat(flyway.migrate().migrationsExecuted).isEqualTo(9);
+				assertThat(flyway.migrate().migrationsExecuted).isEqualTo(1);
 				flyway.validate();
-				assertV9Schema(serverConnection);
+				assertV13Schema(serverConnection);
+				assertOtpAttemptCount(schemaUrl, username, password, otpChallengeId, 5);
 
 				Map<String, Object> applicationProperties = new HashMap<>();
 				applicationProperties.put("spring.datasource.url", schemaUrl);
@@ -77,6 +93,7 @@ class MySqlSchemaValidationIT {
 				applicationProperties.put("spring.flyway.enabled", "false");
 				applicationProperties.put("spring.sql.init.mode", "never");
 				applicationProperties.put("spring.main.banner-mode", "off");
+				applicationProperties.put("server.port", "0");
 				applicationProperties.put("smartcollar.security.jwt.secret",
 						"phase-four-schema-validation-only-secret-key-0123456789");
 				applicationProperties.put("smartcollar.security.jwt.issuer", "schema-validation");
@@ -85,11 +102,14 @@ class MySqlSchemaValidationIT {
 
 				try (ConfigurableApplicationContext context = new SpringApplicationBuilder(
 						SmartcollarApiApplication.class)
-						.web(WebApplicationType.NONE)
+						.web(WebApplicationType.SERVLET)
 						.initializers(applicationContext -> applicationContext.getEnvironment().getPropertySources().addFirst(
 								new MapPropertySource("mysqlValidation", applicationProperties)))
 						.run()) {
 					assertThat(context.isActive()).isTrue();
+					assertThat(context).isInstanceOf(ServletWebServerApplicationContext.class);
+					assertThat(((ServletWebServerApplicationContext) context)
+							.getWebServer().getPort()).isPositive();
 				}
 			} finally {
 				if (createdByThisTest) {
@@ -104,10 +124,56 @@ class MySqlSchemaValidationIT {
 		}
 	}
 
-	private void assertV9Schema(Connection connection) throws Exception {
+	private void assertV13Schema(Connection connection) throws Exception {
+		assertThat(columnDataType(connection, "auth_otp_challenges", "attempt_count"))
+				.as("OTP attempt_count must match the JPA int mapping")
+				.isEqualTo("int");
+		assertThat(columnIsNullable(connection, "auth_otp_challenges", "attempt_count")).isFalse();
+		assertThat(columnDefault(connection, "auth_otp_challenges", "attempt_count")).isEqualTo("0");
+		assertCheckConstraint(connection, "auth_otp_challenges", "chk_auth_otp_attempt_count");
+
+		assertThat(columnDataType(connection, "herd_guardian_baseline_metrics", "hour_of_day_utc"))
+				.as("baseline hour_of_day_utc must match the JPA short mapping")
+				.isEqualTo("smallint");
+		assertThat(columnIsNullable(connection, "herd_guardian_baseline_metrics", "hour_of_day_utc"))
+				.isFalse();
+		assertThat(columnDefault(connection, "herd_guardian_baseline_metrics", "hour_of_day_utc"))
+				.isEqualTo("24");
+		assertCheckConstraint(
+				connection, "herd_guardian_baseline_metrics", "chk_hg_baseline_metric_hour");
+
 		assertThat(tableExists(connection, "herd_guardian_ml_assessments")).isTrue();
 		assertThat(columnIsNullable(connection, "herd_guardian_detections", "ml_assessment_id"))
 				.as("existing detections remain valid without ML assessment references")
+				.isTrue();
+		for (String table : List.of(
+				"animal_health_profiles",
+				"health_records",
+				"vaccination_records",
+				"treatment_records",
+				"health_treatment_revisions",
+				"veterinary_visits",
+				"veterinary_visit_related_records",
+				"health_reminders",
+				"health_record_alert_links")) {
+			assertThat(tableExists(connection, table)).as("required table %s", table).isTrue();
+		}
+		assertThat(columnIsNullable(connection, "simulated_gateway_health", "oldest_pending_at"))
+				.as("V11 oldest pending time is optional for older clients")
+				.isTrue();
+		assertThat(columnIsNullable(connection, "simulated_gateway_health", "last_successful_sync_at"))
+				.as("V11 last successful sync time is optional for older clients")
+				.isTrue();
+		for (String table : List.of(
+				"simulated_gateways",
+				"simulated_gateway_collar_assignments",
+				"simulated_gateway_rejected_readings",
+				"simulated_gateway_retry_commands",
+				"simulated_gateway_local_events")) {
+			assertThat(tableExists(connection, table)).as("required table %s", table).isTrue();
+		}
+		assertThat(columnIsNullable(connection, "simulated_gateway_health", "gateway_id"))
+				.as("existing simulator health reports remain compatible without a gateway")
 				.isTrue();
 
 		assertIndex(connection, "herd_guardian_ml_assessments", "uq_hg_ml_assessment_reading",
@@ -116,6 +182,58 @@ class MySqlSchemaValidationIT {
 				false, "farm_id", "animal_id", "measured_at");
 		assertIndex(connection, "herd_guardian_detections", "uq_hg_detection_ml_assessment",
 				true, "ml_assessment_id");
+		assertIndex(connection, "herd_guardian_detections", "uq_hg_detection_context",
+				true, "detection_id", "farm_id", "animal_id");
+		assertIndex(connection, "herd_guardian_alerts", "uq_hg_alert_context",
+				true, "alert_id", "farm_id", "animal_id");
+		assertIndex(connection, "animal_health_profiles", "uq_animal_health_profile_animal",
+				true, "animal_id", "farm_id");
+		assertIndex(connection, "health_records", "uq_health_record_context",
+				true, "record_id", "farm_id", "animal_id");
+		assertIndex(connection, "animal_health_profiles", "idx_animal_health_profile_review",
+				false, "farm_id", "next_review_at");
+		assertIndex(connection, "health_records", "idx_health_record_farm_animal_time",
+				false, "farm_id", "animal_id", "occurred_at", "record_id");
+		assertIndex(connection, "health_records", "idx_health_record_type_time",
+				false, "farm_id", "animal_id", "record_type", "occurred_at");
+		assertIndex(connection, "vaccination_records", "idx_vaccination_farm_animal_due",
+				false, "farm_id", "animal_id", "next_due_on");
+		assertIndex(connection, "treatment_records", "idx_treatment_farm_animal_started",
+				false, "farm_id", "animal_id", "started_on", "record_id");
+		assertIndex(connection, "health_treatment_revisions", "uq_treatment_revision_number",
+				true, "treatment_record_id", "revision_number");
+		assertIndex(connection, "health_treatment_revisions", "idx_treatment_revision_history",
+				false, "farm_id", "animal_id", "treatment_record_id", "revision_number");
+		assertIndex(connection, "veterinary_visits", "idx_veterinary_visit_farm_animal_followup",
+				false, "farm_id", "animal_id", "follow_up_on");
+		assertIndex(connection, "veterinary_visit_related_records", "uq_vet_visit_related",
+				true, "visit_record_id", "related_record_id");
+		assertIndex(connection, "veterinary_visit_related_records", "idx_veterinary_visit_related_record",
+				false, "farm_id", "animal_id", "related_record_id");
+		assertIndex(connection, "health_reminders", "idx_health_reminder_due",
+				false, "farm_id", "status", "due_at", "reminder_id");
+		assertIndex(connection, "health_reminders", "idx_health_reminder_animal",
+				false, "farm_id", "animal_id", "due_at", "reminder_id");
+		assertIndex(connection, "health_record_alert_links", "uq_health_record_alert_link",
+				true, "health_record_id", "alert_id");
+		assertIndex(connection, "health_record_alert_links", "uq_health_record_detection_link",
+				true, "health_record_id", "detection_id");
+		assertIndex(connection, "health_record_alert_links", "idx_health_record_alert_links_animal",
+				false, "farm_id", "animal_id", "linked_at");
+		assertIndex(connection, "simulated_gateways", "uq_simulated_gateway_id_farm",
+				true, "gateway_id", "farm_id");
+		assertIndex(connection, "simulated_gateway_collar_assignments", "uq_sim_gateway_collar",
+				true, "gateway_id", "collar_id");
+		assertIndex(connection, "simulated_gateway_collar_assignments",
+				"uq_sim_gateway_collar_assignment", true, "collar_id");
+		assertIndex(connection, "simulated_gateway_health",
+				"idx_sim_gateway_health_gateway_reported", false, "gateway_id", "last_reported_at");
+		assertIndex(connection, "simulated_gateway_rejected_readings",
+				"uq_sim_gateway_rejected_event", true, "collar_id", "event_uuid");
+		assertIndex(connection, "simulated_gateway_retry_commands",
+				"idx_sim_gateway_retry_pending", false, "gateway_id", "collar_id", "status", "requested_at");
+		assertIndex(connection, "simulated_gateway_local_events",
+				"idx_sim_gateway_local_events_time", false, "gateway_id", "farm_id", "occurred_at");
 
 		assertForeignKey(connection, "herd_guardian_ml_assessments", "fk_hg_ml_assessment_reading",
 				"reading_id:collar_telemetry_readings.reading_id:RESTRICT");
@@ -125,7 +243,109 @@ class MySqlSchemaValidationIT {
 				"collar_id:collars.id:RESTRICT", "farm_id:collars.farm_id:RESTRICT");
 		assertForeignKey(connection, "herd_guardian_detections", "fk_hg_detection_ml_assessment",
 				"ml_assessment_id:herd_guardian_ml_assessments.assessment_id:RESTRICT");
+		assertForeignKey(connection, "animal_health_profiles", "fk_animal_health_profile_animal_farm",
+				"animal_id:animals.id:RESTRICT", "farm_id:animals.farm_id:RESTRICT");
+		assertForeignKey(connection, "animal_health_profiles", "fk_animal_health_profile_updated_by",
+				"updated_by:users.id:RESTRICT");
+		assertForeignKey(connection, "health_records", "fk_health_record_animal_farm",
+				"animal_id:animals.id:RESTRICT", "farm_id:animals.farm_id:RESTRICT");
+		assertForeignKey(connection, "health_records", "fk_health_record_created_by",
+				"created_by:users.id:RESTRICT");
+		assertForeignKey(connection, "vaccination_records", "fk_vaccination_health_record",
+				"record_id:health_records.record_id:RESTRICT",
+				"farm_id:health_records.farm_id:RESTRICT",
+				"animal_id:health_records.animal_id:RESTRICT");
+		assertForeignKey(connection, "treatment_records", "fk_treatment_health_record",
+				"record_id:health_records.record_id:RESTRICT",
+				"farm_id:health_records.farm_id:RESTRICT",
+				"animal_id:health_records.animal_id:RESTRICT");
+		assertForeignKey(connection, "treatment_records", "fk_treatment_updated_by",
+				"updated_by:users.id:RESTRICT");
+		assertForeignKey(connection, "health_treatment_revisions", "fk_treatment_revision_treatment",
+				"treatment_record_id:treatment_records.record_id:RESTRICT",
+				"farm_id:treatment_records.farm_id:RESTRICT",
+				"animal_id:treatment_records.animal_id:RESTRICT");
+		assertForeignKey(connection, "health_treatment_revisions", "fk_treatment_revision_changed_by",
+				"changed_by:users.id:RESTRICT");
+		assertForeignKey(connection, "veterinary_visits", "fk_veterinary_visit_health_record",
+				"record_id:health_records.record_id:RESTRICT",
+				"farm_id:health_records.farm_id:RESTRICT",
+				"animal_id:health_records.animal_id:RESTRICT");
+		assertForeignKey(connection, "veterinary_visit_related_records", "fk_vet_visit_related_visit",
+				"visit_record_id:veterinary_visits.record_id:RESTRICT",
+				"farm_id:veterinary_visits.farm_id:RESTRICT",
+				"animal_id:veterinary_visits.animal_id:RESTRICT");
+		assertForeignKey(connection, "veterinary_visit_related_records", "fk_vet_visit_related_record",
+				"related_record_id:health_records.record_id:RESTRICT",
+				"farm_id:health_records.farm_id:RESTRICT",
+				"animal_id:health_records.animal_id:RESTRICT");
+		assertForeignKey(connection, "veterinary_visit_related_records", "fk_vet_visit_related_linked_by",
+				"linked_by:users.id:RESTRICT");
+		assertForeignKey(connection, "health_reminders", "fk_health_reminder_animal_farm",
+				"animal_id:animals.id:RESTRICT", "farm_id:animals.farm_id:RESTRICT");
+		assertForeignKey(connection, "health_reminders", "fk_health_reminder_related_record",
+				"related_record_id:health_records.record_id:RESTRICT",
+				"farm_id:health_records.farm_id:RESTRICT",
+				"animal_id:health_records.animal_id:RESTRICT");
+		assertForeignKey(connection, "health_reminders", "fk_health_reminder_created_by",
+				"created_by:users.id:RESTRICT");
+		assertForeignKey(connection, "health_reminders", "fk_health_reminder_updated_by",
+				"updated_by:users.id:RESTRICT");
+		assertForeignKey(connection, "health_record_alert_links", "fk_health_record_alert_link_record",
+				"health_record_id:health_records.record_id:RESTRICT",
+				"farm_id:health_records.farm_id:RESTRICT",
+				"animal_id:health_records.animal_id:RESTRICT");
+		assertForeignKey(connection, "health_record_alert_links", "fk_health_record_alert_link_alert",
+				"alert_id:herd_guardian_alerts.alert_id:RESTRICT",
+				"farm_id:herd_guardian_alerts.farm_id:RESTRICT",
+				"animal_id:herd_guardian_alerts.animal_id:RESTRICT");
+		assertForeignKey(connection, "health_record_alert_links", "fk_health_record_alert_link_detection",
+				"detection_id:herd_guardian_detections.detection_id:RESTRICT",
+				"farm_id:herd_guardian_detections.farm_id:RESTRICT",
+				"animal_id:herd_guardian_detections.animal_id:RESTRICT");
+		assertForeignKey(connection, "health_record_alert_links", "fk_health_record_alert_link_user",
+				"linked_by:users.id:RESTRICT");
+		assertForeignKey(connection, "simulated_gateways", "fk_simulated_gateway_farm",
+				"farm_id:farms.id:RESTRICT");
+		assertForeignKey(connection, "simulated_gateway_collar_assignments",
+				"fk_sim_gateway_assignment_gateway",
+				"gateway_id:simulated_gateways.gateway_id:RESTRICT",
+				"farm_id:simulated_gateways.farm_id:RESTRICT");
+		assertForeignKey(connection, "simulated_gateway_collar_assignments",
+				"fk_sim_gateway_assignment_collar",
+				"collar_id:collars.id:RESTRICT", "farm_id:collars.farm_id:RESTRICT");
+		assertForeignKey(connection, "simulated_gateway_health", "fk_sim_gateway_health_assignment",
+				"gateway_id:simulated_gateway_collar_assignments.gateway_id:RESTRICT",
+				"collar_id:simulated_gateway_collar_assignments.collar_id:RESTRICT");
+		assertForeignKey(connection, "simulated_gateway_rejected_readings",
+				"fk_sim_gateway_rejected_assignment",
+				"gateway_id:simulated_gateway_collar_assignments.gateway_id:RESTRICT",
+				"collar_id:simulated_gateway_collar_assignments.collar_id:RESTRICT");
+		assertForeignKey(connection, "simulated_gateway_retry_commands",
+				"fk_sim_gateway_retry_rejection",
+				"collar_id:simulated_gateway_rejected_readings.collar_id:RESTRICT",
+				"event_uuid:simulated_gateway_rejected_readings.event_uuid:RESTRICT");
+		assertForeignKey(connection, "simulated_gateway_local_events",
+				"fk_sim_gateway_local_event_assignment",
+				"gateway_id:simulated_gateway_collar_assignments.gateway_id:RESTRICT",
+				"collar_id:simulated_gateway_collar_assignments.collar_id:RESTRICT");
 
+		assertCheckConstraint(connection, "animal_health_profiles", "chk_animal_health_profile_status");
+		assertCheckConstraint(connection, "animal_health_profiles", "chk_animal_health_profile_review_dates");
+		assertCheckConstraint(connection, "health_records", "chk_health_record_type");
+		assertCheckConstraint(connection, "vaccination_records", "chk_vaccination_due_date");
+		assertCheckConstraint(connection, "treatment_records", "chk_treatment_date_range");
+		assertCheckConstraint(connection, "health_treatment_revisions", "chk_treatment_revision_number");
+		assertCheckConstraint(connection, "veterinary_visits", "chk_veterinary_visit_follow_up");
+		assertCheckConstraint(connection, "veterinary_visit_related_records", "chk_vet_visit_not_related_to_self");
+		assertCheckConstraint(connection, "health_reminders", "chk_health_reminder_type");
+		assertCheckConstraint(connection, "health_reminders", "chk_health_reminder_status");
+		assertCheckConstraint(connection, "health_reminders", "chk_health_reminder_completion");
+		assertCheckConstraint(connection, "health_record_alert_links", "chk_health_record_alert_link_target");
+		assertCheckConstraint(connection, "simulated_gateway_rejected_readings",
+				"chk_sim_gateway_rejected_status");
+		assertCheckConstraint(connection, "simulated_gateway_local_events",
+				"chk_sim_gateway_local_event_type");
 		assertCheckConstraint(connection, "herd_guardian_ml_assessments", "chk_hg_ml_assessment_status");
 		assertCheckConstraint(connection, "herd_guardian_ml_assessments", "chk_hg_ml_assessment_origin");
 		assertCheckConstraint(
@@ -159,6 +379,87 @@ class MySqlSchemaValidationIT {
 			try (ResultSet result = statement.executeQuery()) {
 				assertThat(result.next()).isTrue();
 				return "YES".equalsIgnoreCase(result.getString(1));
+			}
+		}
+	}
+
+	private String columnDataType(Connection connection, String tableName, String columnName)
+			throws Exception {
+		try (PreparedStatement statement = connection.prepareStatement(
+				"SELECT data_type FROM information_schema.columns "
+						+ "WHERE table_schema = ? AND table_name = ? AND column_name = ?")) {
+			statement.setString(1, VALIDATION_SCHEMA);
+			statement.setString(2, tableName);
+			statement.setString(3, columnName);
+			try (ResultSet result = statement.executeQuery()) {
+				assertThat(result.next()).isTrue();
+				return result.getString(1);
+			}
+		}
+	}
+
+	private String columnDefault(Connection connection, String tableName, String columnName)
+			throws Exception {
+		try (PreparedStatement statement = connection.prepareStatement(
+				"SELECT column_default FROM information_schema.columns "
+						+ "WHERE table_schema = ? AND table_name = ? AND column_name = ?")) {
+			statement.setString(1, VALIDATION_SCHEMA);
+			statement.setString(2, tableName);
+			statement.setString(3, columnName);
+			try (ResultSet result = statement.executeQuery()) {
+				assertThat(result.next()).isTrue();
+				return result.getString(1);
+			}
+		}
+	}
+
+	private String seedOtpChallengeAtAttemptLimit(String schemaUrl, String username, String password)
+			throws Exception {
+		try (Connection connection = DriverManager.getConnection(schemaUrl, username, password)) {
+			long userId;
+			try (PreparedStatement statement = connection.prepareStatement(
+					"INSERT INTO users (email, password_hash, full_name) VALUES (?, ?, ?)",
+					Statement.RETURN_GENERATED_KEYS)) {
+				statement.setString(1, "schema-validation-" + UUID.randomUUID() + "@example.test");
+				statement.setString(2, "schema-validation-only-hash");
+				statement.setString(3, "Schema Validation");
+				assertThat(statement.executeUpdate()).isEqualTo(1);
+				try (ResultSet keys = statement.getGeneratedKeys()) {
+					assertThat(keys.next()).isTrue();
+					userId = keys.getLong(1);
+				}
+			}
+
+			String challengeId = UUID.randomUUID().toString();
+			Instant createdAt = Instant.now().minusSeconds(1);
+			try (PreparedStatement statement = connection.prepareStatement("""
+					INSERT INTO auth_otp_challenges (
+						challenge_id, user_id, purpose, otp_hash, attempt_count,
+						created_at, last_sent_at, expires_at)
+					VALUES (?, ?, 'LOGIN', ?, 5, ?, ?, ?)
+					""")) {
+				statement.setString(1, challengeId);
+				statement.setLong(2, userId);
+				statement.setBytes(3, new byte[32]);
+				statement.setTimestamp(4, java.sql.Timestamp.from(createdAt));
+				statement.setTimestamp(5, java.sql.Timestamp.from(createdAt));
+				statement.setTimestamp(6, java.sql.Timestamp.from(createdAt.plusSeconds(300)));
+				assertThat(statement.executeUpdate()).isEqualTo(1);
+			}
+			return challengeId;
+		}
+	}
+
+	private void assertOtpAttemptCount(
+			String schemaUrl, String username, String password, String challengeId, int expected)
+			throws Exception {
+		try (Connection connection = DriverManager.getConnection(schemaUrl, username, password);
+				PreparedStatement statement = connection.prepareStatement(
+						"SELECT attempt_count FROM auth_otp_challenges WHERE challenge_id = ?")) {
+			statement.setString(1, challengeId);
+			try (ResultSet result = statement.executeQuery()) {
+				assertThat(result.next()).isTrue();
+				assertThat(result.getInt(1)).isEqualTo(expected);
 			}
 		}
 	}

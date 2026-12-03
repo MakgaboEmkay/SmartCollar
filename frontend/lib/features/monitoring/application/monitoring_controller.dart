@@ -81,6 +81,7 @@ class MonitoringController extends ChangeNotifier {
   int _inventoryRequestId = 0;
   int _latestRequestId = 0;
   bool _disposed = false;
+  final Set<String> _retryingRejectedEventUuids = <String>{};
 
   List<FarmResponse> get farms => List.unmodifiable(_farms);
   List<CollarResponse> get collars => List.unmodifiable(_collars);
@@ -116,13 +117,57 @@ class MonitoringController extends ChangeNotifier {
 
   bool get isSimulatorGatewayStatusStale {
     final health = simulatorGatewayHealth;
+    final lastReportedAt = health?.lastReportedAt;
     return health != null &&
-        !_clock().isBefore(
-          health.lastReportedAt.add(simulatorGatewayStatusStaleAfter),
-        );
+        (lastReportedAt == null ||
+            !_clock().isBefore(
+              lastReportedAt.add(simulatorGatewayStatusStaleAfter),
+            ));
   }
 
   bool get isPolling => _pollTimer != null;
+
+  bool isRetryingRejectedReading(String eventUuid) =>
+      _retryingRejectedEventUuids.contains(eventUuid);
+
+  Future<SimulatorRetryCommandResponse> retryRejectedReading({
+    required String gatewayId,
+    required int collarId,
+    required String eventUuid,
+  }) async {
+    final farmId = selectedFarm?.id;
+    final health = simulatorGatewayHealth;
+    if (farmId == null ||
+        health == null ||
+        !health.canRetryRejectedReadings ||
+        !health.rejectedReadings.any(
+          (reading) =>
+              reading.collarId == collarId &&
+              reading.eventUuid == eventUuid &&
+              reading.status == 'REJECTED',
+        )) {
+      throw const MonitoringApiException(
+        'This reading is not available for retry with your current access.',
+        statusCode: 403,
+      );
+    }
+
+    _retryingRejectedEventUuids.add(eventUuid);
+    _notify();
+    try {
+      final command = await _monitoringApiClient.requestRejectedReadingRetry(
+        farmId: farmId,
+        gatewayId: gatewayId,
+        collarId: collarId,
+        eventUuid: eventUuid,
+      );
+      await refreshLatest();
+      return command;
+    } finally {
+      _retryingRejectedEventUuids.remove(eventUuid);
+      _notify();
+    }
+  }
 
   AnimalResponse? currentAnimalFor(CollarResponse collar) {
     final animalId = collar.animalId;
@@ -572,14 +617,14 @@ class MonitoringController extends ChangeNotifier {
     final now = _clock();
     final reading = latestReading;
     final health = simulatorGatewayHealth;
+    final gatewayStatusDeadline = health?.lastReportedAt?.add(
+      simulatorGatewayStatusStaleAfter,
+    );
     final deadlines = <DateTime>[
       if (reading != null && reading.measuredAt.add(staleAfter).isAfter(now))
         reading.measuredAt.add(staleAfter),
-      if (health != null &&
-          health.lastReportedAt
-              .add(simulatorGatewayStatusStaleAfter)
-              .isAfter(now))
-        health.lastReportedAt.add(simulatorGatewayStatusStaleAfter),
+      if (gatewayStatusDeadline != null && gatewayStatusDeadline.isAfter(now))
+        gatewayStatusDeadline,
     ];
     if (deadlines.isEmpty) {
       return;

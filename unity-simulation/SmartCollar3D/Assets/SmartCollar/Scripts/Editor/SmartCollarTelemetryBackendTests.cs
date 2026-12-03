@@ -1,7 +1,9 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Reflection;
 using SmartCollar;
 using UnityEditor;
 using UnityEngine;
@@ -58,6 +60,25 @@ namespace SmartCollar.Editor
                 RunTest("queue persistence and stable IDs", () =>
                     TestQueuePersistence(snapshot, temporaryDirectory));
                 passed++;
+                RunTest("out-of-order readings preserve measurement time", () =>
+                    TestOutOfOrderReadings(snapshot, temporaryDirectory));
+                passed++;
+                RunTest("retry command recovery and duplicate prevention", () =>
+                    TestRetryCommandRecovery(snapshot, temporaryDirectory));
+                passed++;
+                RunTest("durable local events and simulated response", () =>
+                    TestDurableLocalEvents(temporaryDirectory));
+                passed++;
+                RunTest("multiple collars share a software gateway", TestMultipleCollarsPerGateway);
+                passed++;
+                RunTest("test-only local event evaluation", TestOnlyLocalEventEvaluation);
+                passed++;
+                RunTest("interrupted queue write recovery", () =>
+                    TestQueueCrashRecovery(snapshot, temporaryDirectory));
+                passed++;
+                RunTest("bounded queue and explicit overflow", () =>
+                    TestBoundedQueue(snapshot, temporaryDirectory));
+                passed++;
                 RunTest("accepted and duplicate responses", () =>
                     TestAcceptedAndDuplicate(snapshot, temporaryDirectory));
                 passed++;
@@ -73,12 +94,15 @@ namespace SmartCollar.Editor
                 RunTest("batch limit and empty queue", () =>
                     TestBatchLimit(snapshot, temporaryDirectory));
                 passed++;
+                RunTest("single upload in flight", () =>
+                    TestSingleUploadInFlight(snapshot, temporaryDirectory));
+                passed++;
                 RunTest("dashboard backend status", TestDashboardStatus);
                 passed++;
                 RunTest("simulated local alert response", TestLocalSmartResponseSimulation);
                 passed++;
 
-                Debug.Log("SmartCollar telemetry backend tests passed: " + passed + "/10.");
+                Debug.Log("SmartCollar telemetry backend tests passed: " + passed + "/18.");
             }
             finally
             {
@@ -136,8 +160,9 @@ namespace SmartCollar.Editor
         {
             string path = Path.Combine(temporaryDirectory, "persistent-queue.json");
             string eventUuid = Guid.NewGuid().ToString("D");
-            TelemetryReadingPayload reading =
-                TelemetryReadingPayload.FromSnapshot(snapshot, eventUuid, DateTime.UtcNow);
+            DateTime measuredAt = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+            TelemetryReadingPayload reading = TelemetryReadingPayload.FromSnapshot(
+                snapshot, eventUuid, measuredAt);
             TelemetryUploadQueue firstQueue = new TelemetryUploadQueue(path);
             TelemetryQueueEntry firstEntry = firstQueue.Enqueue(reading);
             TelemetryQueueEntry sameEvent = firstQueue.Enqueue(reading);
@@ -147,7 +172,8 @@ namespace SmartCollar.Editor
             TelemetryUploadQueue reloadedQueue = new TelemetryUploadQueue(path);
             Require(reloadedQueue.Count == 1 &&
                     reloadedQueue.GetNextBatch(100)[0].eventUuid == firstEntry.eventUuid &&
-                    reloadedQueue.GetNextBatch(100)[0].readingJson == firstEntry.readingJson,
+                    reloadedQueue.GetNextBatch(100)[0].readingJson == firstEntry.readingJson &&
+                    reloadedQueue.OldestPendingMeasuredAtUtc == measuredAt,
                 "The persisted event ID or payload changed after reload.");
             string protectedFile = File.ReadAllText(path);
             Require(HasQueueProtectionHeader(path) &&
@@ -177,6 +203,248 @@ namespace SmartCollar.Editor
                 "A legacy plaintext queue was not migrated to protected storage.");
         }
 
+        private static void TestBoundedQueue(
+            SimulatedTelemetrySnapshot snapshot,
+            string temporaryDirectory)
+        {
+            TelemetryUploadQueue queue = new TelemetryUploadQueue(
+                Path.Combine(temporaryDirectory, "bounded-queue.json"),
+                1);
+            queue.Enqueue(CreateReading(snapshot));
+            bool rejectedAtCapacity = false;
+            try
+            {
+                queue.Enqueue(CreateReading(snapshot));
+            }
+            catch (InvalidOperationException)
+            {
+                rejectedAtCapacity = true;
+            }
+
+            Require(rejectedAtCapacity && queue.Count == 1,
+                "A full queue did not reject a new reading while preserving queued data.");
+        }
+
+        private static void TestOutOfOrderReadings(
+            SimulatedTelemetrySnapshot snapshot,
+            string temporaryDirectory)
+        {
+            TelemetryUploadQueue queue = CreateQueue(
+                temporaryDirectory, "out-of-order-queue.json");
+            DateTime later = new DateTime(2026, 3, 5, 12, 0, 0, DateTimeKind.Utc);
+            DateTime earlier = later.AddMinutes(-10);
+            TelemetryReadingPayload laterReading =
+                TelemetryReadingPayload.FromSnapshot(snapshot, Guid.NewGuid().ToString("D"), later);
+            TelemetryReadingPayload earlierReading =
+                TelemetryReadingPayload.FromSnapshot(snapshot, Guid.NewGuid().ToString("D"), earlier);
+            queue.Enqueue(laterReading);
+            queue.Enqueue(earlierReading);
+
+            Require(queue.OldestPendingMeasuredAtUtc == earlier &&
+                    queue.GetNextBatch(2)[0].eventUuid == laterReading.eventUuid &&
+                    queue.GetNextBatch(2)[1].eventUuid == earlierReading.eventUuid,
+                "Out-of-order readings did not preserve their IDs and original timestamps.");
+        }
+
+        private static void TestRetryCommandRecovery(
+            SimulatedTelemetrySnapshot snapshot,
+            string temporaryDirectory)
+        {
+            TelemetryUploadQueue queue = CreateQueue(
+                temporaryDirectory, "retry-command-queue.json");
+            TelemetryQueueEntry entry = queue.Enqueue(CreateReading(snapshot));
+            queue.ApplyResponse(
+                new List<TelemetryQueueEntry> { entry },
+                new TelemetryBatchResponsePayload
+                {
+                    results = new[]
+                    {
+                        Result(entry.eventUuid, "REJECTED", "test rejection")
+                    }
+                });
+            string commandId = Guid.NewGuid().ToString("D");
+
+            Require(queue.ApplyRetryCommand(commandId, entry.eventUuid) &&
+                    !queue.ApplyRetryCommand(commandId, entry.eventUuid) &&
+                    queue.RejectedCount == 0 &&
+                    queue.AppliedRetryCommandIds.Length == 1,
+                "A retry command was not applied idempotently.");
+
+            TelemetryUploadQueue recovered = new TelemetryUploadQueue(queue.FilePath);
+            TelemetryQueueEntry reloaded = recovered.FindByEventUuid(entry.eventUuid);
+            Require(reloaded != null &&
+                    reloaded.readingJson == entry.readingJson &&
+                    recovered.GetNextBatch(1)[0].eventUuid == entry.eventUuid &&
+                    recovered.AppliedRetryCommandIds.Length == 1,
+                "Retry recovery did not preserve the original queued reading.");
+
+            recovered.AcknowledgeAppliedRetryCommands();
+            TelemetryUploadQueue acknowledged = new TelemetryUploadQueue(queue.FilePath);
+            Require(acknowledged.AppliedRetryCommandIds.Length == 0 &&
+                    acknowledged.FindByEventUuid(entry.eventUuid) != null,
+                "The confirmed retry-command acknowledgement was not durable.");
+        }
+
+        private static void TestDurableLocalEvents(string temporaryDirectory)
+        {
+            string path = Path.Combine(temporaryDirectory, "local-events-queue.json");
+            TelemetryUploadQueue queue = new TelemetryUploadQueue(path);
+            string eventUuid = Guid.NewGuid().ToString("D");
+            DateTime occurredAt = new DateTime(2026, 3, 5, 12, 0, 0, DateTimeKind.Utc);
+            Require(queue.RecordLocalEvent(
+                        eventUuid, occurredAt, "SIMULATOR_TEST_ONLY") &&
+                    !queue.RecordLocalEvent(
+                        eventUuid, occurredAt, "SIMULATOR_TEST_ONLY"),
+                "Duplicate local events were not deduplicated.");
+
+            GameObject responseObject = new GameObject("DurableLocalResponseTest");
+            try
+            {
+                SimulatedGatewayLocalResponse response =
+                    responseObject.AddComponent<SimulatedGatewayLocalResponse>();
+                TelemetryUploadQueue recovered = new TelemetryUploadQueue(path);
+                response.Configure(recovered);
+                response.RecoverPendingResponses();
+                Require(!response.ActivateTestOnlyEvent(eventUuid) &&
+                        response.IsActive &&
+                        response.OperationMode == "SOFTWARE_SIMULATED",
+                    "The local simulated response was not deduplicated.");
+
+                TelemetryLocalEventEntry recoveredEvent =
+                    recovered.GetLocalEventHistory()[0];
+                Require(recoveredEvent.eventUuid == eventUuid &&
+                        recoveredEvent.occurredAtUtc == occurredAt.ToString(
+                            "o", CultureInfo.InvariantCulture) &&
+                        recoveredEvent.responseStatus == "ACTIVE" &&
+                        recovered.GetPendingLocalEvents(10).Count == 1,
+                    "The local event and response did not survive a gateway restart.");
+
+                response.Configure(recovered);
+                Require(response.Acknowledge(eventUuid) &&
+                        !response.Acknowledge(eventUuid) &&
+                        !response.IsActive,
+                    "Local response acknowledgement was not idempotent.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(responseObject);
+            }
+        }
+
+        private static void TestMultipleCollarsPerGateway()
+        {
+            GameObject firstObject = new GameObject("GatewayCollarOne");
+            GameObject secondObject = new GameObject("GatewayCollarTwo");
+            GameObject gatewayObject = new GameObject("SoftwareGatewayTest");
+            try
+            {
+                TelemetryBackendIntegration first =
+                    firstObject.AddComponent<TelemetryBackendIntegration>();
+                TelemetryBackendIntegration second =
+                    secondObject.AddComponent<TelemetryBackendIntegration>();
+                SoftwareSimulatedGatewayRuntime gateway =
+                    gatewayObject.AddComponent<SoftwareSimulatedGatewayRuntime>();
+                string gatewayId = Guid.NewGuid().ToString("D");
+                gateway.ConfigureConnections(
+                    gatewayId,
+                    new List<TelemetryBackendIntegration> { first, second });
+
+                Require(gateway.GatewayType == "SOFTWARE_SIMULATED" &&
+                        gateway.GatewayId == gatewayId &&
+                        gateway.ConfiguredCollarCount == 2 &&
+                        first.GatewayId == gatewayId &&
+                        second.GatewayId == gatewayId &&
+                        first.CredentialEnvironmentSuffix == "COLLAR_01" &&
+                        second.CredentialEnvironmentSuffix == "COLLAR_02",
+                    "Multiple collar connections did not receive distinct credential slots.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(firstObject);
+                UnityEngine.Object.DestroyImmediate(secondObject);
+                UnityEngine.Object.DestroyImmediate(gatewayObject);
+            }
+        }
+
+        private static void TestOnlyLocalEventEvaluation()
+        {
+            GameObject simulationObject = new GameObject("TestOnlyEventEvaluation");
+            try
+            {
+                CollarTelemetrySimulation simulation =
+                    simulationObject.AddComponent<CollarTelemetrySimulation>();
+                FieldInfo batteryStartingPercent = typeof(CollarTelemetrySimulation)
+                    .GetField("batteryStartingPercent", BindingFlags.Instance | BindingFlags.NonPublic);
+                Require(batteryStartingPercent != null,
+                    "The simulator battery setting was not available for a test-only case.");
+                batteryStartingPercent.SetValue(simulation, 5f);
+                simulation.InitializeDemonstration();
+                string telemetryEventUuid = Guid.NewGuid().ToString("D");
+
+                string firstEventUuid;
+                string repeatedEventUuid;
+                Require(SimulatorLocalEventEvaluator.TryEvaluateTestOnly(
+                            true, simulation.CurrentSnapshot, telemetryEventUuid, out firstEventUuid) &&
+                        SimulatorLocalEventEvaluator.TryEvaluateTestOnly(
+                            true, simulation.CurrentSnapshot, telemetryEventUuid, out repeatedEventUuid) &&
+                        firstEventUuid == repeatedEventUuid &&
+                        !SimulatorLocalEventEvaluator.TryEvaluateTestOnly(
+                            false, simulation.CurrentSnapshot, telemetryEventUuid, out _),
+                    "Test-only local event generation was not explicit and stable.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(simulationObject);
+            }
+        }
+
+        private static void TestQueueCrashRecovery(
+            SimulatedTelemetrySnapshot snapshot,
+            string temporaryDirectory)
+        {
+            string path = Path.Combine(temporaryDirectory, "recovery-queue.json");
+            TelemetryUploadQueue queue = new TelemetryUploadQueue(path);
+            TelemetryQueueEntry first = queue.Enqueue(CreateReading(snapshot));
+            File.Copy(path, path + ".bak", true);
+            TelemetryQueueEntry second = queue.Enqueue(CreateReading(snapshot));
+
+            File.Copy(path, path + ".tmp", true);
+            File.Copy(path + ".bak", path, true);
+            TelemetryUploadQueue recoveredTemporary =
+                new TelemetryUploadQueue(path);
+            Require(recoveredTemporary.Count == 2 &&
+                    recoveredTemporary.FindByEventUuid(first.eventUuid) != null &&
+                    recoveredTemporary.FindByEventUuid(second.eventUuid) != null,
+                "A complete newer temporary snapshot was not recovered.");
+
+            File.WriteAllBytes(path, new byte[] { 1, 2, 3 });
+            TelemetryUploadQueue recoveredBackup = new TelemetryUploadQueue(path);
+            Require(recoveredBackup.Count == 1 &&
+                    recoveredBackup.FindByEventUuid(first.eventUuid) != null,
+                "A valid backup snapshot was not recovered after primary corruption.");
+
+            string initialPath = Path.Combine(temporaryDirectory, "initial-write-queue.json");
+            TelemetryUploadQueue initialQueue = new TelemetryUploadQueue(initialPath);
+            TelemetryQueueEntry initial = initialQueue.Enqueue(CreateReading(snapshot));
+            File.Copy(initialPath, initialPath + ".tmp", true);
+            File.Delete(initialPath);
+            TelemetryUploadQueue recoveredInitial =
+                new TelemetryUploadQueue(initialPath);
+            Require(recoveredInitial.Count == 1 &&
+                    recoveredInitial.FindByEventUuid(initial.eventUuid) != null,
+                "A complete first-write snapshot was not recovered.");
+
+            string intactPath = Path.Combine(temporaryDirectory, "intact-queue.json");
+            TelemetryUploadQueue intactQueue = new TelemetryUploadQueue(intactPath);
+            TelemetryQueueEntry intact = intactQueue.Enqueue(CreateReading(snapshot));
+            File.WriteAllBytes(intactPath + ".tmp", new byte[] { 1, 2, 3 });
+            TelemetryUploadQueue ignoredPartial =
+                new TelemetryUploadQueue(intactPath);
+            Require(ignoredPartial.Count == 1 &&
+                    ignoredPartial.FindByEventUuid(intact.eventUuid) != null,
+                "An incomplete temporary snapshot displaced the primary queue.");
+        }
+
         private static void TestAcceptedAndDuplicate(
             SimulatedTelemetrySnapshot snapshot,
             string temporaryDirectory)
@@ -194,6 +462,9 @@ namespace SmartCollar.Editor
                 RunCoroutine(integration.UploadPendingBatch());
                 Require(queue.Count == 0 && integration.AcceptedCount == 1,
                     "An accepted reading was not removed from the queue.");
+                TelemetryUploadQueue reloadedQueue = new TelemetryUploadQueue(queue.FilePath);
+                Require(reloadedQueue.LastSuccessfulSyncAtUtc.HasValue,
+                    "The last successful synchronization time was not persisted across reload.");
                 Require(transport.RequestUrls[0] ==
                         "http://localhost:8080/api/device/v1/telemetry/batches",
                     "The upload used the wrong telemetry endpoint.");
@@ -249,6 +520,27 @@ namespace SmartCollar.Editor
                         retained.rejectionReason.Contains("[redacted]") &&
                         !retained.rejectionReason.Contains(TestCredentialSecret),
                     "A rejected reading was not retained with a safe diagnostic.");
+                Require(queue.RetryRejected(rejected.eventUuid) &&
+                        queue.GetNextBatch(100).Count == 1 &&
+                        string.IsNullOrEmpty(queue.FindByEventUuid(rejected.eventUuid).rejectionReason),
+                    "An explicitly retried rejected reading was not returned to the upload queue.");
+
+                TelemetryUploadQueue rejectedOnlyQueue = CreateQueue(
+                    temporaryDirectory, "rejected-only-queue.json");
+                TelemetryQueueEntry rejectedOnly =
+                    rejectedOnlyQueue.Enqueue(CreateReading(snapshot));
+                rejectedOnlyQueue.ApplyResponse(
+                    new List<TelemetryQueueEntry> { rejectedOnly },
+                    new TelemetryBatchResponsePayload
+                    {
+                        results = new[]
+                        {
+                            Result(rejectedOnly.eventUuid, "REJECTED", "invalid reading")
+                        }
+                    },
+                    DateTime.UtcNow);
+                Require(!rejectedOnlyQueue.LastSuccessfulSyncAtUtc.HasValue,
+                    "A rejected-only batch advanced the successful synchronization timestamp.");
             }
             finally
             {
@@ -271,6 +563,7 @@ namespace SmartCollar.Editor
                 RunCoroutine(integration.UploadPendingBatch());
                 Require(queue.Count == 1 &&
                         integration.ConnectionState == "OFFLINE" &&
+                        !queue.LastSuccessfulSyncAtUtc.HasValue &&
                         !integration.LastUploadError.Contains(TestCredentialSecret),
                     "An offline response lost queued data or exposed a credential.");
                 string firstAttemptBody = transport.RequestBodies[0];
@@ -381,12 +674,79 @@ namespace SmartCollar.Editor
                             "http://localhost:8080/api/device/v1/simulator/health" &&
                         transport.AuthorizationHeaders[0] ==
                             "Device " + TestCredentialId + "." + TestCredentialSecret &&
-                        transport.RequestBodies[0] ==
-                            "{\"queuedTelemetryCount\":1,\"rejectedTelemetryCount\":1}",
+                        transport.RequestBodies[0].StartsWith(
+                            "{\"queuedTelemetryCount\":1,\"rejectedTelemetryCount\":1," +
+                            "\"oldestPendingAt\":\"",
+                            StringComparison.Ordinal) &&
+                        transport.RequestBodies[0].Contains("\"lastSuccessfulSyncAt\":null") &&
+                        transport.RequestBodies[0].Contains("\"gatewayId\":null") &&
+                        transport.RequestBodies[0].Contains("\"rejectedReadingsComplete\":true") &&
+                        transport.RequestBodies[0].Contains("\"appliedRetryCommandIds\":[]"),
                     "Simulator health did not report authenticated queue state.");
                 Require(integration.ConnectionState == "CONNECTED" &&
                         integration.AuthenticationState == "AUTHENTICATED",
                     "A successful simulator health report did not update connection state.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(integration.gameObject);
+            }
+
+            TelemetryUploadQueue emptyQueue = CreateQueue(
+                temporaryDirectory, "empty-health-queue.json");
+            MockTelemetryTransport emptyTransport = new MockTelemetryTransport
+            {
+                NextResponse = new TelemetryHttpResponse(200, "{}", false)
+            };
+            TelemetryBackendIntegration emptyIntegration = CreateIntegration(
+                emptyQueue, emptyTransport, TestCredentialId, TestCredentialSecret);
+            try
+            {
+                RunCoroutine(emptyIntegration.ReportSimulatorHealth());
+                Require(emptyTransport.RequestBodies.Count == 1 &&
+                        emptyTransport.RequestBodies[0].Contains("\"queuedTelemetryCount\":0") &&
+                        emptyTransport.RequestBodies[0].Contains("\"oldestPendingAt\":null") &&
+                        emptyTransport.RequestBodies[0].Contains("\"lastSuccessfulSyncAt\":null") &&
+                        emptyTransport.RequestBodies[0].Contains("\"gatewayId\":null"),
+                    "An empty queue did not serialize absent health values as JSON null.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(emptyIntegration.gameObject);
+            }
+        }
+
+        private static void TestSingleUploadInFlight(
+            SimulatedTelemetrySnapshot snapshot,
+            string temporaryDirectory)
+        {
+            TelemetryUploadQueue queue = CreateQueue(temporaryDirectory, "single-flight-queue.json");
+            MockTelemetryTransport transport = new MockTelemetryTransport();
+            TelemetryBackendIntegration integration = CreateIntegration(
+                queue, transport, TestCredentialId, TestCredentialSecret);
+            try
+            {
+                TelemetryQueueEntry queued = queue.Enqueue(CreateReading(snapshot));
+                transport.NextResponse = Response(
+                    200,
+                    Result(queued.eventUuid, "ACCEPTED", null));
+                IEnumerator firstUpload = integration.UploadPendingBatch();
+                Require(firstUpload.MoveNext(),
+                    "The first upload did not enter its network request.");
+                IEnumerator uploadCore = firstUpload.Current as IEnumerator;
+                Require(uploadCore != null && uploadCore.MoveNext(),
+                    "The first upload did not start its request coroutine.");
+                IEnumerator networkRequest = uploadCore.Current as IEnumerator;
+                Require(networkRequest != null,
+                    "The first upload did not yield its network request.");
+                RunCoroutine(integration.UploadPendingBatch());
+                Require(transport.RequestBodies.Count == 0,
+                    "A concurrent upload was not suppressed.");
+                RunCoroutine(networkRequest);
+                RunCoroutine(uploadCore);
+                RunCoroutine(firstUpload);
+                Require(transport.RequestBodies.Count == 1 && queue.Count == 0,
+                    "The single active upload did not complete successfully.");
             }
             finally
             {
@@ -411,6 +771,7 @@ namespace SmartCollar.Editor
                 Require(dashboard.DisplayedBackendStatus.Contains("CONNECTED") &&
                         dashboard.DisplayedBackendStatus.Contains("AUTHENTICATED") &&
                         dashboard.DisplayedBackendStatus.Contains("3 pending") &&
+                        dashboard.DisplayedBackendStatus.Contains("OLDEST PENDING") &&
                         dashboard.DisplayedBackendStatus.Contains("safe diagnostic") &&
                         dashboard.DisplayedBackendStatus.Contains("LOCAL SIMULATED FLAGS") &&
                         dashboard.DisplayedBackendStatus.Contains("demo only"),

@@ -85,7 +85,7 @@ void main() {
     },
   );
 
-  test('parses explicit Unity simulator health and queue counts', () {
+  test('parses gateway aggregates and rejected readings', () {
     final health = SimulatorGatewayHealthResponse.fromJson(
       _simulatorHealthJson(),
     );
@@ -93,11 +93,41 @@ void main() {
     expect(health.collarId, 19);
     expect(health.farmId, 7);
     expect(health.gatewayMode, 'UNITY_SIMULATED');
+    expect(health.gatewayType, 'SOFTWARE_SIMULATED');
+    expect(health.gatewayId, 'a47ac10b-58cc-4372-a567-0e02b2c3d479');
+    expect(health.connectivityState, 'CONNECTED');
+    expect(health.connectedCollarCount, 2);
     expect(health.lastReportedAt, DateTime.utc(2026, 3, 4, 3, 4, 6));
     expect(health.queuedTelemetryCount, 4);
     expect(health.rejectedTelemetryCount, 1);
+    expect(health.oldestPendingAt, DateTime.utc(2026, 3, 4, 2, 4, 6));
+    expect(health.lastSuccessfulSyncAt, DateTime.utc(2026, 3, 4, 1, 4, 6));
+    expect(health.gatewayPendingTelemetryCount, 7);
+    expect(health.gatewayRejectedTelemetryCount, 3);
+    expect(health.gatewayLocalEventCount, 5);
+    expect(health.synchronizationFailureCount, 2);
+    expect(health.canRetryRejectedReadings, isTrue);
+    expect(health.rejectedReadings.single.collarId, 19);
+    expect(health.rejectedReadings.single.status, 'REJECTED');
     expect(health.toJson(), _simulatorHealthJson());
   });
+
+  test(
+    'accepts simulator health reports from clients before timestamp extension',
+    () {
+      final oldHealth = SimulatorGatewayHealthResponse.fromJson({
+        'collarId': 19,
+        'farmId': 7,
+        'gatewayMode': 'UNITY_SIMULATED',
+        'lastReportedAt': '2026-03-04T03:04:06.000Z',
+        'queuedTelemetryCount': 0,
+        'rejectedTelemetryCount': 0,
+      });
+
+      expect(oldHealth.oldestPendingAt, isNull);
+      expect(oldHealth.lastSuccessfulSyncAt, isNull);
+    },
+  );
 
   test('parses empty and populated pages with the backend page shape', () {
     final populated = MonitoringPageResponse<AnimalResponse>.fromJson(
@@ -176,9 +206,32 @@ Map<String, Object?> _simulatorHealthJson() => {
   'collarId': 19,
   'farmId': 7,
   'gatewayMode': 'UNITY_SIMULATED',
+  'gatewayType': 'SOFTWARE_SIMULATED',
+  'gatewayId': 'a47ac10b-58cc-4372-a567-0e02b2c3d479',
+  'gatewayName': 'North paddock gateway',
+  'connectivityState': 'CONNECTED',
+  'connectedCollarCount': 2,
   'lastReportedAt': '2026-03-04T03:04:06.000Z',
   'queuedTelemetryCount': 4,
   'rejectedTelemetryCount': 1,
+  'oldestPendingAt': '2026-03-04T02:04:06.000Z',
+  'lastSuccessfulSyncAt': '2026-03-04T01:04:06.000Z',
+  'gatewayPendingTelemetryCount': 7,
+  'gatewayRejectedTelemetryCount': 3,
+  'gatewayOldestPendingAt': '2026-03-04T01:00:00.000Z',
+  'gatewayLastSuccessfulSyncAt': '2026-03-04T03:00:00.000Z',
+  'gatewayLocalEventCount': 5,
+  'synchronizationFailureCount': 2,
+  'canRetryRejectedReadings': true,
+  'rejectedReadings': [
+    {
+      'collarId': 19,
+      'eventUuid': 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
+      'reasonCode': 'INVALID_MEASUREMENT',
+      'status': 'REJECTED',
+      'lastReportedAt': '2026-03-04T03:04:06.000Z',
+    },
+  ],
 };
 
 Map<String, Object?> _pageJson({required List<Map<String, Object?>> content}) =>

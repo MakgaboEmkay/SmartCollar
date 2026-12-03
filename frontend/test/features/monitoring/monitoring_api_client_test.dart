@@ -107,6 +107,8 @@ void main() {
                       'lastReportedAt': '2026-03-04T03:04:06.000Z',
                       'queuedTelemetryCount': 4,
                       'rejectedTelemetryCount': 1,
+                      'oldestPendingAt': '2026-03-04T02:04:06.000Z',
+                      'lastSuccessfulSyncAt': '2026-03-04T01:04:06.000Z',
                     }),
                     200,
                   )
@@ -126,7 +128,53 @@ void main() {
         expect(health?.gatewayMode, 'UNITY_SIMULATED');
         expect(health?.queuedTelemetryCount, 4);
         expect(health?.rejectedTelemetryCount, 1);
+        expect(health?.oldestPendingAt, DateTime.utc(2026, 3, 4, 2, 4, 6));
+        expect(health?.lastSuccessfulSyncAt, DateTime.utc(2026, 3, 4, 1, 4, 6));
         expect(missing, isNull);
+      },
+    );
+
+    test(
+      'requests an authenticated retry for the exact gateway reading',
+      () async {
+        final client = MonitoringApiClient(
+          baseUrl: 'http://api.test',
+          accessTokenProvider: () => 'synthetic-access-token',
+          client: MockClient((request) async {
+            expect(request.method, 'POST');
+            expect(
+              request.url.path,
+              '/api/farms/7/simulated-gateways/'
+              'a47ac10b-58cc-4372-a567-0e02b2c3d479/collars/19/'
+              'rejected-events/f47ac10b-58cc-4372-a567-0e02b2c3d479/retry',
+            );
+            expect(
+              request.headers['authorization'],
+              'Bearer synthetic-access-token',
+            );
+            expect(request.body, isEmpty);
+            return http.Response(
+              jsonEncode({
+                'commandId': 'c47ac10b-58cc-4372-a567-0e02b2c3d479',
+                'eventUuid': 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
+                'status': 'PENDING',
+                'requestedAt': '2026-03-04T03:04:06.000Z',
+              }),
+              202,
+            );
+          }),
+        );
+
+        final command = await client.requestRejectedReadingRetry(
+          farmId: 7,
+          gatewayId: 'a47ac10b-58cc-4372-a567-0e02b2c3d479',
+          collarId: 19,
+          eventUuid: 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
+        );
+
+        expect(command.status, 'PENDING');
+        expect(command.eventUuid, 'f47ac10b-58cc-4372-a567-0e02b2c3d479');
+        expect(command.requestedAt, DateTime.utc(2026, 3, 4, 3, 4, 6));
       },
     );
 

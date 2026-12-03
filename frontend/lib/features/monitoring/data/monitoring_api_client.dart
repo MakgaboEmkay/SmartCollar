@@ -114,6 +114,38 @@ class MonitoringApiClient {
     return _parse(() => SimulatorGatewayHealthResponse.fromJson(json));
   }
 
+  Future<SimulatorRetryCommandResponse> requestRejectedReadingRetry({
+    required int farmId,
+    required String gatewayId,
+    required int collarId,
+    required String eventUuid,
+  }) async {
+    _validateId(farmId, 'farm');
+    _validateId(collarId, 'collar');
+    if (!RegExp(
+          r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+        ).hasMatch(gatewayId) ||
+        !RegExp(
+          r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+        ).hasMatch(eventUuid)) {
+      throw const MonitoringApiException(
+        'The gateway or event identifier is invalid.',
+        statusCode: 400,
+      );
+    }
+
+    final uri = Uri.parse(
+      '$_baseUrl/api/farms/${Uri.encodeComponent('$farmId')}/simulated-gateways/'
+      '${Uri.encodeComponent(gatewayId)}/collars/${Uri.encodeComponent('$collarId')}/'
+      'rejected-events/${Uri.encodeComponent(eventUuid)}/retry',
+    );
+    final json = await _postJson(
+      uri,
+      forbiddenMessage: 'Your farm role does not allow this retry request.',
+    );
+    return _parse(() => SimulatorRetryCommandResponse.fromJson(json));
+  }
+
   Future<TelemetryHistoryResponse> getTelemetryHistory({
     required int farmId,
     required int collarId,
@@ -208,6 +240,63 @@ class MonitoringApiClient {
       }
       throw MonitoringApiException(
         _friendlyMessage(response.statusCode),
+        statusCode: response.statusCode,
+      );
+    }
+
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic>) {
+        return decoded;
+      }
+    } on FormatException {
+      throw _unexpectedResponse();
+    }
+    throw _unexpectedResponse();
+  }
+
+  Future<Map<String, dynamic>> _postJson(
+    Uri uri, {
+    String? forbiddenMessage,
+  }) async {
+    final accessToken = accessTokenProvider();
+    if (accessToken == null || accessToken.trim().isEmpty) {
+      onUnauthorized?.call();
+      throw const MonitoringApiException(
+        'Your session has ended. Please sign in again.',
+        statusCode: 401,
+      );
+    }
+
+    late final http.Response response;
+    try {
+      response = await _client
+          .post(
+            uri,
+            headers: {
+              'Accept': 'application/json, application/problem+json',
+              'Authorization': 'Bearer $accessToken',
+            },
+          )
+          .timeout(timeout);
+    } on http.ClientException {
+      throw const MonitoringApiException(
+        'Unable to reach SmartCollar. Check your connection and try again.',
+      );
+    } on TimeoutException {
+      throw const MonitoringApiException(
+        'The request timed out. Please try again.',
+      );
+    }
+
+    if (response.statusCode != 202 && response.statusCode != 200) {
+      if (response.statusCode == 401) {
+        onUnauthorized?.call();
+      }
+      throw MonitoringApiException(
+        response.statusCode == 403 && forbiddenMessage != null
+            ? forbiddenMessage
+            : _friendlyMessage(response.statusCode),
         statusCode: response.statusCode,
       );
     }

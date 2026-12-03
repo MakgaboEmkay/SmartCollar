@@ -243,26 +243,101 @@ class SimulatorGatewayHealthResponse {
     required this.collarId,
     required this.farmId,
     required this.gatewayMode,
+    required this.gatewayType,
+    required this.gatewayId,
+    required this.gatewayName,
+    required this.connectivityState,
+    required this.connectedCollarCount,
     required this.lastReportedAt,
     required this.queuedTelemetryCount,
     required this.rejectedTelemetryCount,
+    required this.oldestPendingAt,
+    required this.lastSuccessfulSyncAt,
+    required this.gatewayPendingTelemetryCount,
+    required this.gatewayRejectedTelemetryCount,
+    required this.gatewayOldestPendingAt,
+    required this.gatewayLastSuccessfulSyncAt,
+    required this.gatewayLocalEventCount,
+    required this.synchronizationFailureCount,
+    required this.canRetryRejectedReadings,
+    required this.rejectedReadings,
   });
 
   final int collarId;
   final int farmId;
   final String gatewayMode;
-  final DateTime lastReportedAt;
+  final String? gatewayType;
+  final String? gatewayId;
+  final String? gatewayName;
+  final String connectivityState;
+  final int connectedCollarCount;
+  final DateTime? lastReportedAt;
   final int queuedTelemetryCount;
   final int rejectedTelemetryCount;
+  final DateTime? oldestPendingAt;
+  final DateTime? lastSuccessfulSyncAt;
+  final int gatewayPendingTelemetryCount;
+  final int gatewayRejectedTelemetryCount;
+  final DateTime? gatewayOldestPendingAt;
+  final DateTime? gatewayLastSuccessfulSyncAt;
+  final int gatewayLocalEventCount;
+  final int synchronizationFailureCount;
+  final bool canRetryRejectedReadings;
+  final List<SimulatorRejectedReadingResponse> rejectedReadings;
 
   factory SimulatorGatewayHealthResponse.fromJson(Map<String, dynamic> json) {
+    final rawRejected = json['rejectedReadings'];
+    if (rawRejected != null && rawRejected is! List) {
+      throw const FormatException(
+        'Invalid rejectedReadings in simulator response',
+      );
+    }
+    final canRetry = json['canRetryRejectedReadings'];
+    if (canRetry != null && canRetry is! bool) {
+      throw const FormatException(
+        'Invalid canRetryRejectedReadings in simulator response',
+      );
+    }
     return SimulatorGatewayHealthResponse(
       collarId: _requiredInt(json, 'collarId'),
       farmId: _requiredInt(json, 'farmId'),
       gatewayMode: _requiredString(json, 'gatewayMode'),
-      lastReportedAt: _requiredDateTime(json, 'lastReportedAt'),
+      gatewayType: _optionalString(json, 'gatewayType'),
+      gatewayId: _optionalString(json, 'gatewayId'),
+      gatewayName: _optionalString(json, 'gatewayName'),
+      connectivityState:
+          _optionalString(json, 'connectivityState') ?? 'UNKNOWN',
+      connectedCollarCount: _optionalInt(json, 'connectedCollarCount') ?? 0,
+      lastReportedAt: _optionalDateTime(json, 'lastReportedAt'),
       queuedTelemetryCount: _requiredInt(json, 'queuedTelemetryCount'),
       rejectedTelemetryCount: _requiredInt(json, 'rejectedTelemetryCount'),
+      oldestPendingAt: _optionalDateTime(json, 'oldestPendingAt'),
+      lastSuccessfulSyncAt: _optionalDateTime(json, 'lastSuccessfulSyncAt'),
+      gatewayPendingTelemetryCount:
+          _optionalInt(json, 'gatewayPendingTelemetryCount') ??
+          _requiredInt(json, 'queuedTelemetryCount'),
+      gatewayRejectedTelemetryCount:
+          _optionalInt(json, 'gatewayRejectedTelemetryCount') ??
+          _requiredInt(json, 'rejectedTelemetryCount'),
+      gatewayOldestPendingAt: _optionalDateTime(json, 'gatewayOldestPendingAt'),
+      gatewayLastSuccessfulSyncAt: _optionalDateTime(
+        json,
+        'gatewayLastSuccessfulSyncAt',
+      ),
+      gatewayLocalEventCount: _optionalInt(json, 'gatewayLocalEventCount') ?? 0,
+      synchronizationFailureCount:
+          _optionalInt(json, 'synchronizationFailureCount') ?? 0,
+      canRetryRejectedReadings: canRetry as bool? ?? false,
+      rejectedReadings: List.unmodifiable(
+        (rawRejected as List? ?? const <dynamic>[]).map((item) {
+          if (item is! Map<String, dynamic>) {
+            throw const FormatException(
+              'Invalid item in rejectedReadings simulator response',
+            );
+          }
+          return SimulatorRejectedReadingResponse.fromJson(item);
+        }),
+      ),
     );
   }
 
@@ -270,10 +345,86 @@ class SimulatorGatewayHealthResponse {
     'collarId': collarId,
     'farmId': farmId,
     'gatewayMode': gatewayMode,
-    'lastReportedAt': _dateTimeToJson(lastReportedAt),
+    'gatewayType': gatewayType,
+    'gatewayId': gatewayId,
+    'gatewayName': gatewayName,
+    'connectivityState': connectivityState,
+    'connectedCollarCount': connectedCollarCount,
+    'lastReportedAt': _optionalDateTimeToJson(lastReportedAt),
     'queuedTelemetryCount': queuedTelemetryCount,
     'rejectedTelemetryCount': rejectedTelemetryCount,
+    'oldestPendingAt': _optionalDateTimeToJson(oldestPendingAt),
+    'lastSuccessfulSyncAt': _optionalDateTimeToJson(lastSuccessfulSyncAt),
+    'gatewayPendingTelemetryCount': gatewayPendingTelemetryCount,
+    'gatewayRejectedTelemetryCount': gatewayRejectedTelemetryCount,
+    'gatewayOldestPendingAt': _optionalDateTimeToJson(gatewayOldestPendingAt),
+    'gatewayLastSuccessfulSyncAt': _optionalDateTimeToJson(
+      gatewayLastSuccessfulSyncAt,
+    ),
+    'gatewayLocalEventCount': gatewayLocalEventCount,
+    'synchronizationFailureCount': synchronizationFailureCount,
+    'canRetryRejectedReadings': canRetryRejectedReadings,
+    'rejectedReadings': rejectedReadings
+        .map((item) => item.toJson())
+        .toList(growable: false),
   };
+}
+
+class SimulatorRejectedReadingResponse {
+  const SimulatorRejectedReadingResponse({
+    required this.collarId,
+    required this.eventUuid,
+    required this.reasonCode,
+    required this.status,
+    required this.lastReportedAt,
+  });
+
+  final int collarId;
+  final String eventUuid;
+  final String reasonCode;
+  final String status;
+  final DateTime lastReportedAt;
+
+  factory SimulatorRejectedReadingResponse.fromJson(Map<String, dynamic> json) {
+    return SimulatorRejectedReadingResponse(
+      collarId: _requiredInt(json, 'collarId'),
+      eventUuid: _requiredString(json, 'eventUuid'),
+      reasonCode: _requiredString(json, 'reasonCode'),
+      status: _requiredString(json, 'status'),
+      lastReportedAt: _requiredDateTime(json, 'lastReportedAt'),
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+    'collarId': collarId,
+    'eventUuid': eventUuid,
+    'reasonCode': reasonCode,
+    'status': status,
+    'lastReportedAt': _dateTimeToJson(lastReportedAt),
+  };
+}
+
+class SimulatorRetryCommandResponse {
+  const SimulatorRetryCommandResponse({
+    required this.commandId,
+    required this.eventUuid,
+    required this.status,
+    required this.requestedAt,
+  });
+
+  final String commandId;
+  final String eventUuid;
+  final String status;
+  final DateTime? requestedAt;
+
+  factory SimulatorRetryCommandResponse.fromJson(Map<String, dynamic> json) {
+    return SimulatorRetryCommandResponse(
+      commandId: _requiredString(json, 'commandId'),
+      eventUuid: _requiredString(json, 'eventUuid'),
+      status: _requiredString(json, 'status'),
+      requestedAt: _optionalDateTime(json, 'requestedAt'),
+    );
+  }
 }
 
 class MonitoringPageResponse<T> {

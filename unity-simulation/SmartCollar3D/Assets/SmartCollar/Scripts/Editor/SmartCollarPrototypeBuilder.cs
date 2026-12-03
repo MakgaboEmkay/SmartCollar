@@ -407,7 +407,9 @@ namespace SmartCollar.Editor
                     dashboard.DisplayedLastUpdate.Contains("LAST UPDATE"),
                 "The telemetry dashboard is missing its live/update indicators.");
             Require(dashboard.DisplayedBackendStatus.Contains("BACKEND") &&
-                    prototype.GetComponent<TelemetryBackendIntegration>() != null,
+                    prototype.GetComponent<TelemetryBackendIntegration>() != null &&
+                    prototype.GetComponent<SimulatedGatewayLocalResponse>() != null &&
+                    prototype.GetComponent<SoftwareSimulatedGatewayRuntime>() != null,
                 "The simulator backend integration status is missing from the dashboard.");
 
             string[] expectedSensorNames =
@@ -1355,6 +1357,8 @@ namespace SmartCollar.Editor
             TelemetryBackendIntegration backendIntegration =
                 prototypeRoot.gameObject.AddComponent<TelemetryBackendIntegration>();
             backendIntegration.Configure(telemetrySimulation, telemetryDashboard);
+            prototypeRoot.gameObject.AddComponent<SimulatedGatewayLocalResponse>();
+            prototypeRoot.gameObject.AddComponent<SoftwareSimulatedGatewayRuntime>();
 
             GameObject eventSystemObject = new GameObject(
                 "SmartCollarEventSystem",

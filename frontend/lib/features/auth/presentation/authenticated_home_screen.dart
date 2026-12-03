@@ -7,6 +7,8 @@ class AuthenticatedHomeScreen extends StatelessWidget {
     required this.user,
     required this.onManageFarms,
     required this.onMonitorLivestock,
+    required this.onOpenSmartCare,
+    required this.onOpenSmartInsights,
     required this.onLogout,
     super.key,
   });
@@ -14,6 +16,8 @@ class AuthenticatedHomeScreen extends StatelessWidget {
   final UserProfileResponse user;
   final VoidCallback onManageFarms;
   final VoidCallback onMonitorLivestock;
+  final VoidCallback onOpenSmartCare;
+  final VoidCallback onOpenSmartInsights;
   final VoidCallback onLogout;
 
   @override
@@ -87,6 +91,20 @@ class AuthenticatedHomeScreen extends StatelessWidget {
                         onPressed: onMonitorLivestock,
                         icon: const Icon(Icons.sensors_outlined),
                         label: const Text('Monitor livestock'),
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        key: const Key('dashboard.openSmartCare'),
+                        onPressed: onOpenSmartCare,
+                        icon: const Icon(Icons.health_and_safety_outlined),
+                        label: const Text('Animal health records'),
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        key: const Key('dashboard.openSmartInsights'),
+                        onPressed: onOpenSmartInsights,
+                        icon: const Icon(Icons.analytics_outlined),
+                        label: const Text('Farm insights and reports'),
                       ),
                     ],
                   ),

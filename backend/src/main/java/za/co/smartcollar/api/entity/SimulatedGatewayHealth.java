@@ -26,6 +26,21 @@ public class SimulatedGatewayHealth {
 	@Column(name = "rejected_telemetry_count", nullable = false)
 	private int rejectedTelemetryCount;
 
+	@Column(name = "oldest_pending_at")
+	private Instant oldestPendingAt;
+
+	@Column(name = "last_successful_sync_at")
+	private Instant lastSuccessfulSyncAt;
+
+	@Column(name = "gateway_id", length = 36)
+	private String gatewayId;
+
+	@Column(name = "local_event_count", nullable = false)
+	private int localEventCount;
+
+	@Column(name = "synchronization_failure_count", nullable = false)
+	private int synchronizationFailureCount;
+
 	protected SimulatedGatewayHealth() {
 	}
 
@@ -34,10 +49,23 @@ public class SimulatedGatewayHealth {
 			Long farmId,
 			Instant lastReportedAt,
 			int queuedTelemetryCount,
-			int rejectedTelemetryCount) {
+			int rejectedTelemetryCount,
+			Instant oldestPendingAt,
+			Instant lastSuccessfulSyncAt,
+			String gatewayId,
+			int localEventCount,
+			int synchronizationFailureCount) {
 		this.collarId = collarId;
 		this.farmId = farmId;
-		report(lastReportedAt, queuedTelemetryCount, rejectedTelemetryCount);
+		report(
+				lastReportedAt,
+				queuedTelemetryCount,
+				rejectedTelemetryCount,
+				oldestPendingAt,
+				lastSuccessfulSyncAt,
+				gatewayId,
+				localEventCount,
+				synchronizationFailureCount);
 	}
 
 	public Long getCollarId() {
@@ -60,9 +88,42 @@ public class SimulatedGatewayHealth {
 		return rejectedTelemetryCount;
 	}
 
-	public void report(Instant reportedAt, int queuedCount, int rejectedCount) {
+	public Instant getOldestPendingAt() {
+		return oldestPendingAt;
+	}
+
+	public Instant getLastSuccessfulSyncAt() {
+		return lastSuccessfulSyncAt;
+	}
+
+	public String getGatewayId() {
+		return gatewayId;
+	}
+
+	public int getLocalEventCount() {
+		return localEventCount;
+	}
+
+	public int getSynchronizationFailureCount() {
+		return synchronizationFailureCount;
+	}
+
+	public void report(
+			Instant reportedAt,
+			int queuedCount,
+			int rejectedCount,
+			Instant oldestPendingAt,
+			Instant lastSuccessfulSyncAt,
+			String gatewayId,
+			int localEventCount,
+			int synchronizationFailureCount) {
 		lastReportedAt = reportedAt;
 		queuedTelemetryCount = queuedCount;
 		rejectedTelemetryCount = rejectedCount;
+		this.oldestPendingAt = oldestPendingAt;
+		this.lastSuccessfulSyncAt = lastSuccessfulSyncAt;
+		this.gatewayId = gatewayId;
+		this.localEventCount = localEventCount;
+		this.synchronizationFailureCount = synchronizationFailureCount;
 	}
 }

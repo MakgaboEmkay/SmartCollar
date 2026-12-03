@@ -119,7 +119,11 @@ namespace SmartCollar
             int accepted,
             int duplicates,
             int rejected,
-            string lastError)
+            string lastError,
+            string oldestPendingAtUtc = "unknown",
+            string gatewayId = null,
+            int localEventCount = 0,
+            int synchronizationFailureCount = 0)
         {
             if (backendStatusText == null)
                 return;
@@ -136,7 +140,14 @@ namespace SmartCollar
                 "\nLAST UPLOAD  •  " + (lastSuccessfulUpload ?? "Never") +
                 "\nQUEUE  •  " + pending + " pending  |  +" + accepted +
                 " accepted  /  " + duplicates + " duplicate  /  " + rejected + " rejected" +
+                "\nOLDEST PENDING  •  " + (oldestPendingAtUtc ?? "unknown") +
                 "\nLAST ERROR  •  " + safeError;
+            if (!string.IsNullOrWhiteSpace(gatewayId))
+                backendStatusTextValue += "\nGATEWAY  •  SOFTWARE SIMULATED  |  " + gatewayId;
+            if (localEventCount > 0 || synchronizationFailureCount > 0)
+                backendStatusTextValue +=
+                    "\nLOCAL TEST EVENTS  •  " + localEventCount +
+                    "  |  SYNC FAILURES  •  " + synchronizationFailureCount;
             RenderBackendStatus();
         }
 

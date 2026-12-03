@@ -19,6 +19,7 @@ import za.co.smartcollar.api.device.DevicePrincipal;
 import za.co.smartcollar.api.entity.TelemetryReading;
 import za.co.smartcollar.api.herdguardian.HerdGuardianProcessingService;
 import za.co.smartcollar.api.repository.TelemetryReadingRepository;
+import za.co.smartcollar.api.repository.SimulatedGatewayRejectedReadingRepository;
 import za.co.smartcollar.api.telemetry.dto.TelemetryBatchRequest;
 import za.co.smartcollar.api.telemetry.dto.TelemetryBatchResponse;
 import za.co.smartcollar.api.telemetry.dto.TelemetryReadingRequest;
@@ -38,16 +39,19 @@ public class TelemetryIngestionService {
 	private final TelemetryReadingRepository readingRepository;
 	private final TelemetryReadingWriter readingWriter;
 	private final HerdGuardianProcessingService herdGuardianProcessingService;
+	private final SimulatedGatewayRejectedReadingRepository rejectedReadingRepository;
 
 	public TelemetryIngestionService(
 			TelemetryProperties properties,
 			TelemetryReadingRepository readingRepository,
 			TelemetryReadingWriter readingWriter,
-			HerdGuardianProcessingService herdGuardianProcessingService) {
+			HerdGuardianProcessingService herdGuardianProcessingService,
+			SimulatedGatewayRejectedReadingRepository rejectedReadingRepository) {
 		this.properties = properties;
 		this.readingRepository = readingRepository;
 		this.readingWriter = readingWriter;
 		this.herdGuardianProcessingService = herdGuardianProcessingService;
+		this.rejectedReadingRepository = rejectedReadingRepository;
 	}
 
 	public TelemetryBatchResponse ingest(DevicePrincipal principal, TelemetryBatchRequest batch) {
@@ -76,6 +80,7 @@ public class TelemetryIngestionService {
 					.findByCollarIdAndEventUuid(principal.collarId(), eventUuid);
 			if (existing.isPresent()) {
 				herdGuardianProcessingService.processReading(existing.get().getReadingId());
+				resolveRejectedReading(principal.collarId(), eventUuid);
 				results.add(duplicate(existing.get()));
 				continue;
 			}
@@ -105,6 +110,7 @@ public class TelemetryIngestionService {
 			if (("ACCEPTED".equals(result.status()) || "DUPLICATE".equals(result.status()))
 					&& result.readingId() != null) {
 				herdGuardianProcessingService.processReading(result.readingId());
+				resolveRejectedReading(principal.collarId(), eventUuid);
 			}
 			results.add(result);
 		}
@@ -112,6 +118,14 @@ public class TelemetryIngestionService {
 		int accepted = count(results, "ACCEPTED");
 		int duplicates = count(results, "DUPLICATE");
 		return new TelemetryBatchResponse(accepted, duplicates, results.size() - accepted - duplicates, results);
+	}
+
+	private void resolveRejectedReading(Long collarId, String eventUuid) {
+		rejectedReadingRepository.findByCollarIdAndEventUuid(collarId, eventUuid)
+				.ifPresent(rejected -> {
+					rejected.resolve();
+					rejectedReadingRepository.save(rejected);
+				});
 	}
 
 	private Validation validate(TelemetryReadingRequest request, String eventUuid, Instant now) {

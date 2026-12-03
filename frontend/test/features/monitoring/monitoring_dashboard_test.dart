@@ -475,6 +475,8 @@ void main() {
           jsonEncode(
             _simulatorHealthJson(
               lastReportedAt: now.subtract(const Duration(minutes: 3)),
+              oldestPendingAt: now.subtract(const Duration(hours: 1)),
+              lastSuccessfulSyncAt: now.subtract(const Duration(hours: 2)),
               queuedTelemetryCount: 6,
               rejectedTelemetryCount: 2,
             ),
@@ -486,10 +488,15 @@ void main() {
 
       await _pumpDashboard(tester, harness);
 
-      expect(find.text('SmartConnect simulator status'), findsOneWidget);
-      expect(find.text('UNITY SIMULATED'), findsOneWidget);
+      expect(find.text('Software simulated gateway'), findsOneWidget);
+      expect(find.text('SOFTWARE SIMULATED'), findsOneWidget);
       expect(find.text('6'), findsOneWidget);
-      expect(find.text('2'), findsOneWidget);
+      expect(find.textContaining('Last report: 2'), findsOneWidget);
+      expect(find.textContaining('Oldest queued measurement'), findsOneWidget);
+      expect(
+        find.textContaining('Last successful telemetry sync'),
+        findsOneWidget,
+      );
       expect(
         find.byKey(const Key('monitoring.stale.simulatorGateway')),
         findsOneWidget,
@@ -504,6 +511,117 @@ void main() {
       );
     },
   );
+
+  testWidgets('shows rejected retry only when backend grants farm permission', (
+    tester,
+  ) async {
+    var retryRequests = 0;
+    var gatewayHealthRequests = 0;
+    final eventUuid = 'f47ac10b-58cc-4372-a567-0e02b2c3d479';
+    final harness = _harness(
+      monitoring: (request) async {
+        if (request.method == 'POST') {
+          retryRequests++;
+          expect(
+            request.url.path,
+            contains('/rejected-events/$eventUuid/retry'),
+          );
+          return http.Response(
+            jsonEncode({
+              'commandId': 'c47ac10b-58cc-4372-a567-0e02b2c3d479',
+              'eventUuid': eventUuid,
+              'status': 'PENDING',
+              'requestedAt': '2026-12-01T11:59:00.000Z',
+            }),
+            202,
+          );
+        }
+        if (request.url.path.endsWith('/collars')) {
+          return http.Response(jsonEncode(_pageJson([_collarJson()])), 200);
+        }
+        if (request.url.path.endsWith('/animals')) {
+          return http.Response(jsonEncode(_pageJson(_animalsJson())), 200);
+        }
+        return http.Response(jsonEncode(_readingJson()), 200);
+      },
+      gatewayHealth: (_) async {
+        gatewayHealthRequests++;
+        return http.Response(
+          jsonEncode(
+            _simulatorHealthJson(
+              canRetryRejectedReadings: true,
+              rejectedReadings: [
+                {
+                  'collarId': 11,
+                  'eventUuid': eventUuid,
+                  'reasonCode': 'INVALID_MEASUREMENT',
+                  'status': retryRequests == 0 ? 'REJECTED' : 'RETRY_REQUESTED',
+                  'lastReportedAt': '2026-12-01T11:59:00.000Z',
+                },
+              ],
+            ),
+          ),
+          200,
+        );
+      },
+    );
+    addTearDown(harness.close);
+
+    await _pumpDashboard(tester, harness);
+
+    expect(gatewayHealthRequests, greaterThan(0));
+    expect(harness.controller.simulatorGatewayFailure, isNull);
+    expect(
+      harness.controller.simulatorGatewayHealth?.canRetryRejectedReadings,
+      isTrue,
+    );
+    expect(
+      harness.controller.simulatorGatewayHealth?.rejectedReadings,
+      hasLength(1),
+    );
+    final retryButton = find.byKey(Key('monitoring.retry.$eventUuid'));
+    expect(retryButton, findsOneWidget);
+    await _tapAndSettle(tester, retryButton);
+    expect(find.text('Request reading retry?'), findsOneWidget);
+    await _tapAndSettle(tester, find.text('Request retry').last);
+
+    expect(retryRequests, 1);
+    expect(
+      find.text('Retry requested; waiting for the simulator to check in.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('keeps rejected-reading retry hidden for read-only farm roles', (
+    tester,
+  ) async {
+    const eventUuid = 'f47ac10b-58cc-4372-a567-0e02b2c3d479';
+    final harness = _harness(
+      gatewayHealth: (_) async => http.Response(
+        jsonEncode(
+          _simulatorHealthJson(
+            canRetryRejectedReadings: false,
+            rejectedReadings: [
+              {
+                'collarId': 11,
+                'eventUuid': eventUuid,
+                'reasonCode': 'INVALID_MEASUREMENT',
+                'status': 'REJECTED',
+                'lastReportedAt': '2026-12-01T11:59:00.000Z',
+              },
+            ],
+          ),
+        ),
+        200,
+      ),
+    );
+    addTearDown(harness.close);
+
+    await _pumpDashboard(tester, harness);
+
+    expect(find.textContaining('INVALID_MEASUREMENT'), findsOneWidget);
+    expect(find.byKey(const Key('monitoring.retry.$eventUuid')), findsNothing);
+  });
 
   testWidgets('does not present simulator health for physical collars', (
     tester,
@@ -1213,14 +1331,33 @@ Map<String, Object?> _readingJson({
 
 Map<String, Object?> _simulatorHealthJson({
   DateTime? lastReportedAt,
+  DateTime? oldestPendingAt,
+  DateTime? lastSuccessfulSyncAt,
   int queuedTelemetryCount = 4,
   int rejectedTelemetryCount = 1,
+  bool canRetryRejectedReadings = false,
+  List<Map<String, Object?>> rejectedReadings = const [],
 }) => {
   'collarId': 19,
   'farmId': 7,
   'gatewayMode': 'UNITY_SIMULATED',
+  'gatewayType': 'SOFTWARE_SIMULATED',
+  'gatewayId': 'a47ac10b-58cc-4372-a567-0e02b2c3d479',
+  'gatewayName': 'North paddock gateway',
+  'connectivityState': 'CONNECTED',
+  'connectedCollarCount': 2,
   'lastReportedAt': (lastReportedAt ?? DateTime.utc(2026, 12, 1, 11, 59))
       .toIso8601String(),
   'queuedTelemetryCount': queuedTelemetryCount,
   'rejectedTelemetryCount': rejectedTelemetryCount,
+  'oldestPendingAt': oldestPendingAt?.toIso8601String(),
+  'lastSuccessfulSyncAt': lastSuccessfulSyncAt?.toIso8601String(),
+  'gatewayPendingTelemetryCount': queuedTelemetryCount,
+  'gatewayRejectedTelemetryCount': rejectedTelemetryCount,
+  'gatewayOldestPendingAt': oldestPendingAt?.toIso8601String(),
+  'gatewayLastSuccessfulSyncAt': lastSuccessfulSyncAt?.toIso8601String(),
+  'gatewayLocalEventCount': 0,
+  'synchronizationFailureCount': 0,
+  'canRetryRejectedReadings': canRetryRejectedReadings,
+  'rejectedReadings': rejectedReadings,
 };
