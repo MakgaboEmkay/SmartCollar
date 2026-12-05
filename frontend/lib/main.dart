@@ -1,10 +1,17 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
-import 'app/smartcollar_app.dart';
-import 'features/notifications/data/push_messaging_gateway.dart';
+import 'app.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  final pushMessaging = await FirebasePushMessagingGateway.initialize();
-  runApp(SmartCollarApp(pushMessaging: pushMessaging));
+  runApp(
+    SmartCollarApp(
+      client: http.Client(),
+      apiBaseUrl: const String.fromEnvironment(
+        'SMARTCOLLAR_API_BASE_URL',
+        defaultValue: 'http://localhost:8080',
+      ),
+    ),
+  );
 }

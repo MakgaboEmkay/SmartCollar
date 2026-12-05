@@ -1,1 +1,0 @@
-typedef InMemoryAccessTokenProvider = String? Function();
